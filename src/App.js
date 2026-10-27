@@ -50,12 +50,14 @@ const CODES = {
 
 // ─── CPU (Chest Pain Unit) ──────────────────────────────────────────────────
 
-const cpuDoctors_INIT = ["Archvadze", "Asatiani", "Brenzel", "Nguyen", "Osipova", "Rahal"];
+const cpuDoctors_INIT = ["Asatiani", "Brenzel", "Nguyen", "Osipova", "Rahal"];
 function emptyCPU() { return { early: "", early2: "", late: "" }; }
 
 function scheduleCPU(cpuDocs, avail, y, m, inn2Assignments) {
-  const counts = Object.fromEntries(cpuDocs.map(d => [d, 0]));
+  const stats = Object.fromEntries(cpuDocs.map(d => [d, {fd:0,sd:0,fw:0,total:0,daysWorked:new Set()}]));
   const asgn = {};
+  const totalDocs = cpuDocs.length;
+
   for (let day = 1; day <= daysInMonth(y, m); day++) {
     const date = isoDate(y, m, day);
     const sp = isSpecial(y, m, day);
@@ -64,33 +66,57 @@ function scheduleCPU(cpuDocs, avail, y, m, inn2Assignments) {
       if (code === "U" || code === "kD") return false;
       const inn2 = inn2Assignments[date];
       const curDt = new Date(`${date}T00:00:00`);
-      const curSp = isSpecial(curDt.getFullYear(), curDt.getMonth(), curDt.getDate());
-      // Same day: INN2 Vd or Spät blocks CPU; INN2 TD on weekend blocks CPU Früh
-      if (inn2 && (inn2.visit === d)) return false;
-      if (inn2 && inn2.day === d && curSp) return false; // TD weekend + CPU Früh: block
-      // INN2 Spät/ND same day doesn't block CPU Früh (Früh is morning)
-      // But INN2 ND blocks CPU (ND is overnight)
+      if (inn2 && inn2.visit === d) return false;
+      if (inn2 && inn2.day === d && sp) return false;
       if (inn2 && inn2.night === d) return false;
-      // Previous day INN2 night shift → no CPU Früh today
       const prev = addDays(curDt, -1);
       const prevDate = isoDate(prev.getFullYear(), prev.getMonth(), prev.getDate());
       const prevInn2 = inn2Assignments[prevDate];
       if (prevInn2 && prevInn2.night === d) return false;
+      // CPU Spät yesterday → no CPU Früh today
+      if (asgn[prevDate] && asgn[prevDate].late === d) return false;
       return true;
     });
-    // Sort by shift count (fairness)
-    const sorted = [...available].sort((a, b) => (counts[a] || 0) - (counts[b] || 0) + (Math.random() - 0.5));
-    const early = sorted[0] || "";
-    if (early) counts[early]++;
+
+    const prevDt = addDays(new Date(`${date}T00:00:00`), -1);
+    const prevD = isoDate(prevDt.getFullYear(), prevDt.getMonth(), prevDt.getDate());
+
+    // Deprioritize doctors who worked yesterday (rest days)
+    const rested = available.filter(d => !stats[d]?.daysWorked.has(prevD));
+    const tired = available.filter(d => stats[d]?.daysWorked.has(prevD));
+    const pool = totalDocs >= 4 ? [...rested, ...tired] : available;
+
+    const fairSort = (arr, key) => [...arr].sort((a, b) => {
+      const va = stats[a]?.[key] || 0, vb = stats[b]?.[key] || 0;
+      return va !== vb ? va - vb : Math.random() - 0.5;
+    });
+
     if (sp) {
+      const sorted = fairSort(pool, 'fw');
+      const early = sorted[0] || "";
+      if (early && stats[early]) { stats[early].fw++; stats[early].total++; stats[early].daysWorked.add(date); }
       asgn[date] = { early, early2: "", late: "" };
     } else {
-      const late = sorted.find(d => d !== early) || "";
-      if (late) counts[late]++;
-      asgn[date] = { early, early2: "", late };
+      // Priority 1: Früh 1 + Spät (mandatory)
+      const sortedFd = fairSort(pool, 'fd');
+      const early = sortedFd[0] || "";
+      if (early && stats[early]) { stats[early].fd++; stats[early].total++; stats[early].daysWorked.add(date); }
+
+      const forLate = fairSort(pool.filter(d => d !== early), 'sd');
+      const late = forLate[0] || "";
+      if (late && stats[late]) { stats[late].sd++; stats[late].total++; stats[late].daysWorked.add(date); }
+
+      // Priority 3: Früh 2 only if ≥4 doctors
+      let early2 = "";
+      if (totalDocs >= 4) {
+        const forFd2 = fairSort(pool.filter(d => d !== early && d !== late), 'fd');
+        early2 = forFd2[0] || "";
+        if (early2 && stats[early2]) { stats[early2].fd++; stats[early2].total++; stats[early2].daysWorked.add(date); }
+      }
+      asgn[date] = { early, early2, late };
     }
   }
-  return { assignments: asgn, counts };
+  return { assignments: asgn, stats };
 }
 
 // ─── Pure helpers ─────────────────────────────────────────────────────────────
@@ -215,7 +241,7 @@ const css = `
   @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:'Inter',sans-serif;background:#f6f7f9;color:#121826;-webkit-font-smoothing:antialiased}
-  .app{min-height:100vh;background:#f6f7f9}
+  .app{min-height:100vh;background:#f6f7f9;max-width:100vw;overflow-x:hidden}
 
   /* Login */
   .lw{min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0a0a0a}
@@ -351,7 +377,8 @@ const css = `
   .sbh.t{color:#1d4ed8}
   .sbh.n{color:#5b21b6}
   .ssel{width:100%;padding:3px 5px;border:1px solid #e5e7eb;border-radius:4px;font-size:10px;font-family:inherit;background:#fff;cursor:pointer}
-  .rmv{background:none;border:none;cursor:pointer;opacity:.45;color:inherit;display:flex;align-items:center;padding:0;transition:opacity .1s}
+  .rmv{background:none;border:none;cursor:pointer;opacity:.45;color:inherit;display:flex;align-items:center;padding:0;transition:all .12s}
+  .rmv:hover{opacity:1;color:#dc2626}
   .rmv:hover{opacity:1}
   .swpbtn{margin-top:auto;padding:4px 7px;background:#f9fafb;border:1px solid #e5e7eb;border-radius:5px;font-size:9px;font-weight:500;font-family:inherit;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:4px;color:#6b7280;transition:all .1s}
   .swpbtn:hover{background:#f3f4f6;color:#374151}
@@ -411,6 +438,10 @@ const css = `
   /* Approval animation */
   @keyframes slide-down{0%{transform:translateY(-100%);opacity:0}20%{transform:translateY(0);opacity:1}80%{transform:translateY(0);opacity:1}100%{transform:translateY(-100%);opacity:0}}
   .approve-bar{position:fixed;top:0;left:0;right:0;background:#121826;color:#fff;padding:16px 24px;text-align:center;font-size:15px;font-weight:600;z-index:300;animation:slide-down 3s ease-in-out forwards;display:flex;align-items:center;justify-content:center;gap:10px;letter-spacing:.01em}
+  @keyframes swap-pulse{0%{box-shadow:0 0 0 0 rgba(22,163,74,.5)}50%{box-shadow:0 0 0 6px rgba(22,163,74,.15)}100%{box-shadow:0 0 0 0 rgba(22,163,74,0)}}
+  .swap-flash{animation:swap-pulse .8s ease-in-out 2;border-color:#16a34a !important}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .cpu-spinner{width:16px;height:16px;border:2px solid #c8d6e5;border-top-color:#334e68;border-radius:50%;animation:spin .6s linear infinite;display:inline-block}
 
   /* ── Mobile responsive ── */
   @media(max-width:768px){
@@ -431,38 +462,39 @@ const css = `
     .tbar{padding:0 12px;overflow-x:auto}
     .tab{padding:9px 12px;font-size:12px;gap:4px;white-space:nowrap}
 
-    .cnt{padding:10px}
+    .cnt{padding:10px;overflow-x:hidden}
 
     /* User calendar */
-    .ch{gap:2px;margin-bottom:2px}
+    .ch{gap:1px;margin-bottom:1px}
     .cwd{font-size:8px;padding:4px 0;letter-spacing:.04em;border-radius:3px}
     .cwd .wd-full{display:none}
     .cwd .wd-short{display:inline}
-    .cgrid{gap:2px}
-    .cc{min-height:78px;border-radius:7px}
-    .cc-head{padding:4px 5px 2px}
-    .cc-body{padding:0 5px 4px;gap:2px}
+    .cgrid{gap:1px}
+    .cc{min-height:72px;border-radius:6px;overflow:hidden}
+    .cc-head{padding:3px 4px 1px}
+    .cc-body{padding:0 3px 3px;gap:1px}
     .dn{font-size:10px}
     .mchip{font-size:6px;padding:1px 4px}
     .htag{font-size:6px;padding:1px 3px}
-    .sp{padding:2px 3px;font-size:7px;gap:2px;border-radius:3px}
-    .sp .sn{font-size:7px}
+    .sp{padding:1px 2px;font-size:7px;gap:1px;border-radius:3px}
+    .sp .sn{font-size:7px;overflow:hidden;text-overflow:ellipsis}
     .sp svg{width:6px;height:6px}
     .fbanner{font-size:6px;padding:1px 3px}
     .sickbanner{font-size:6px;padding:1px 3px}
-    .rcbtn{font-size:7px;padding:3px;margin:2px 5px 4px;width:calc(100% - 10px)}
-    .sickbtn{font-size:7px;padding:3px;margin:2px 5px 4px !important;width:calc(100% - 10px) !important}
+    .rcbtn{font-size:7px;padding:3px;margin:2px 3px 3px;width:calc(100% - 6px)}
+    .sickbtn{font-size:7px;padding:3px;margin:2px 3px 3px !important;width:calc(100% - 6px) !important}
     .dtxt{font-size:6px}
 
     /* Admin calendar — compact for mobile */
-    .acc{min-height:90px;padding:4px;gap:2px;border-radius:6px}
+    .acc{min-height:80px;padding:3px;gap:1px;border-radius:5px;overflow:hidden}
     .acc strong{font-size:9px !important}
     .acc strong span{font-size:7px !important}
-    .sblk{padding:3px 4px;border-radius:4px}
-    .sbh{font-size:7px;margin-bottom:2px}
-    .sbh svg{width:7px;height:7px}
-    .ssel{font-size:8px;padding:2px 3px;border-radius:3px}
-    .rmv svg{width:7px;height:7px}
+    .sblk{padding:2px 3px;border-radius:3px}
+    .sbh{font-size:6px;margin-bottom:1px}
+    .sbh span{font-size:6px !important}
+    .sbh svg{width:6px;height:6px}
+    .ssel{font-size:7px;padding:2px 2px;border-radius:3px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+    .rmv svg{width:6px;height:6px}
     .swpbtn{font-size:7px;padding:2px 4px;gap:2px;border-radius:3px}
     .swpbtn svg{width:7px;height:7px}
     .avdbtn{font-size:7px;padding:3px 4px}
@@ -471,8 +503,8 @@ const css = `
     .aarow{gap:5px;flex-direction:column}
     .aarow button{font-size:12px !important;padding:8px 12px !important;width:100%;justify-content:center;border-radius:7px !important}
 
-    .sc{padding:12px;border-radius:10px;margin-bottom:10px}
-    .sec{padding:12px;border-radius:10px;margin-bottom:10px}
+    .sc{padding:10px;border-radius:10px;margin-bottom:10px}
+    .sec{padding:10px;border-radius:10px;margin-bottom:10px}
     .stit{font-size:13px}
     .ssub{font-size:11px}
     .sec-t{font-size:13px}
@@ -516,16 +548,17 @@ const css = `
   @media(max-width:380px){
     .nav{padding:6px 8px}
     .navbtn{padding:4px 6px;font-size:10px}
-    .cc{min-height:64px}
-    .cc-head{padding:3px 4px 2px}
-    .cc-body{padding:0 4px 3px}
+    .cc{min-height:58px}
+    .cc-head{padding:2px 3px 1px}
+    .cc-body{padding:0 3px 2px}
     .sp{padding:1px 2px;font-size:6px}
     .mchip{display:none}
     .cwd{font-size:7px;padding:3px 0}
-    .acc{min-height:72px;padding:3px;gap:1px}
-    .sblk{padding:2px 3px}
-    .ssel{font-size:7px}
-    .sbh{font-size:6px}
+    .acc{min-height:64px;padding:2px;gap:1px}
+    .sblk{padding:1px 2px}
+    .ssel{font-size:6px;padding:1px 2px}
+    .sbh{font-size:5px}
+    .sbh span{font-size:5px !important}
     .swpbtn{font-size:6px;padding:2px 3px}
   }
 `;
@@ -574,7 +607,10 @@ export default function App() {
   const [cpuSick, setCpuSick] = useState([]);
   const [cpuTrades, setCpuTrades] = useState([]);
   const [cpuDoctors, setCpuDoctors] = useState(cpuDoctors_INIT);
-  const [newCpuDoc, setNewCpuDoc] = useState(""); // {date, shift}
+  const [newCpuDoc, setNewCpuDoc] = useState("");
+  const [cpuLoading, setCpuLoading] = useState(false);
+  const [inn2Loading, setInn2Loading] = useState(false);
+  const [swapFlash, setSwapFlash] = useState([]); // {date, shift}
   const [showPwChange, setShowPwChange] = useState(false);
   const [pwOld, setPwOld]             = useState("");
   const [pwNew, setPwNew]             = useState("");
@@ -756,18 +792,20 @@ export default function App() {
 
   function generatePlan(){
     if(pastMonth){showToast("Vergangene Monate können nicht generiert werden.");return;}
-    // Exclude CPU doctors from INN2 unless they have a specific DW/TW/NW wish
-    const inn2Docs=selDocs.filter(d=>{
-      if(!cpuDoctors.includes(d))return true;
-      // CPU doctor: only include if they have shift wishes this month
-      return days.some(day=>{const code=avail[d]?.[isoDate(year,month,day)]||"";return["DW","TW","NW"].includes(code);});
-    });
-    const shuffled=[...inn2Docs].sort(()=>Math.random()-.5);
-    setGenByM(o=>({...o,[key]:schedule(shuffled,avail,year,month).assignments}));
-    setApprovedM(o=>({...o,[key]:false}));
-    setPlanGenerated(o=>({...o,[key]:true}));
-    setConflictInfo([]);
-    setView("admin");
+    setInn2Loading(true);
+    setTimeout(()=>{
+      const inn2Docs=selDocs.filter(d=>{
+        if(!cpuDoctors.includes(d))return true;
+        return days.some(day=>{const code=avail[d]?.[isoDate(year,month,day)]||"";return["DW","TW","NW"].includes(code);});
+      });
+      const shuffled=[...inn2Docs].sort(()=>Math.random()-.5);
+      setGenByM(o=>({...o,[key]:schedule(shuffled,avail,year,month).assignments}));
+      setApprovedM(o=>({...o,[key]:false}));
+      setPlanGenerated(o=>({...o,[key]:true}));
+      setConflictInfo([]);
+      setInn2Loading(false);
+      setView("admin");
+    },100);
   }
 
   function updateAssignment(date,shift,doc){
@@ -913,12 +951,9 @@ export default function App() {
       }
     });
     if(!myShifts.length){showToast(reqIsVisit?"Keine Visitendienste zum Tausch.":"Keine passenden Dienste zum Tausch.");return;}
-    if(myShifts.length===1){
-      submitTradeOffers(req,[myShifts[0]]);
-    } else {
-      setTradePickerReq(req);
-      setTradePickerShifts(myShifts.map(s=>({...s,selected:false})));
-    }
+    // Always show picker so doctor chooses
+    setTradePickerReq(req);
+    setTradePickerShifts(myShifts.map(s=>({...s,selected:false})));
   }
 
   function submitTradeOffers(req,shifts){
@@ -942,20 +977,29 @@ export default function App() {
   function fmtDate(d){return d.slice(8,10)+"."+d.slice(5,7);}
 
   // Check if user would have adjacent shifts after taking a date
-  function wouldHaveAdjacent(doc,date){
+  // Check adjacency, optionally excluding dates that are being swapped
+  function wouldHaveAdjacent(doc,date,excludeDates=[]){
     const cur=genByM[key]||assignments;
     const dt=new Date(`${date}T00:00:00`);
-    return[-1,1].some(o=>{const adj=addDays(dt,o);const adjD=isoDate(adj.getFullYear(),adj.getMonth(),adj.getDate());return hasDoc(cur[adjD],doc);});
+    return[-1,1].some(o=>{
+      const adj=addDays(dt,o);
+      const adjD=isoDate(adj.getFullYear(),adj.getMonth(),adj.getDate());
+      if(excludeDates.includes(adjD))return false; // this date is being swapped, ignore
+      return hasDoc(cur[adjD],doc);
+    });
   }
 
   function acceptOffer(req,offer){
     if(isAdmin||req.from!==currentUser.name)return;
-    // Check adjacent shifts for both doctors after swap
-    if(wouldHaveAdjacent(offer.doctor,req.date)){showToast(`${offer.doctor} hat einen Dienst am Vor-/Folgetag.`);return;}
-    if(wouldHaveAdjacent(req.from,offer.date)){showToast(`${req.from} hat einen Dienst am Vor-/Folgetag.`);return;}
+    // Check adjacent shifts AFTER swap — exclude both swap dates from check
+    const swapDates=[req.date,offer.date];
+    if(wouldHaveAdjacent(offer.doctor,req.date,swapDates)){showToast(`${offer.doctor} hat einen Dienst am Vor-/Folgetag.`);return;}
+    if(wouldHaveAdjacent(req.from,offer.date,swapDates)){showToast(`${req.from} hat einen Dienst am Vor-/Folgetag.`);return;}
     const cur=genByM[key]||assignments;
     setGenByM(o=>({...o,[key]:{...cur,[req.date]:{...cur[req.date],[req.shift]:offer.doctor},[offer.date]:{...cur[offer.date],[offer.shift]:req.from}}}));
     setTrades(trades.map(r=>r.id===req.id?{...r,status:"accepted",acceptedOffer:offer}:r));
+    setSwapFlash([req.date,offer.date]);
+    setTimeout(()=>setSwapFlash([]),2000);
     showSuccess(`🎉 Dienst erfolgreich getauscht mit ${offer.doctor}`);
   }
 
@@ -1011,12 +1055,16 @@ export default function App() {
   // ── CPU functions ─────────────────────────────────────────────────────────
   function generateCPU(){
     if(pastMonth){showToast("Vergangene Monate nicht generierbar.");return;}
-    const activeCPU=cpuDoctors.filter(d=>users.some(u=>u.name===d));
-    const inn2=genByM[key]||assignments;
-    const result=scheduleCPU(activeCPU,avail,year,month,inn2);
-    setCpuGenByM(o=>({...o,[key]:result.assignments}));
-    setCpuApprovedM(o=>({...o,[key]:false}));
-    showToast("CPU-Dienstplan generiert");
+    setCpuLoading(true);
+    setTimeout(()=>{
+      const activeCPU=cpuDoctors.filter(d=>users.some(u=>u.name===d));
+      const inn2=genByM[key]||assignments;
+      const result=scheduleCPU(activeCPU,avail,year,month,inn2);
+      setCpuGenByM(o=>({...o,[key]:result.assignments}));
+      setCpuApprovedM(o=>({...o,[key]:false}));
+      setCpuLoading(false);
+      showToast("CPU-Dienstplan generiert");
+    },600);
   }
 
   function updateCPUAssignment(date,shift,doc){
@@ -1110,20 +1158,13 @@ export default function App() {
       if(d<todayStr)return;
       const c=cpuCur[d];if(!c)return;
       if(c.early===currentUser.name) myShifts.push({date:d,shift:"early",label:`Früh ${fmtDate(d)}`});
+      if(c.early2===currentUser.name) myShifts.push({date:d,shift:"early2",label:`Früh ${fmtDate(d)}`});
       if(c.late===currentUser.name) myShifts.push({date:d,shift:"late",label:`Spät ${fmtDate(d)}`});
     });
     if(!myShifts.length){showToast("Keine CPU-Dienste zum Tausch.");return;}
-    // Auto-submit all as offers
-    setCpuTrades(prev=>prev.map(r=>{
-      if(r.id!==req.id)return r;
-      const newOffers=[...(r.offers||[])];
-      myShifts.forEach(s=>{
-        const oid=`${req.id}-${currentUser.name}-${s.date}-${s.shift}`;
-        if(!newOffers.some(o=>o.id===oid)) newOffers.push({id:oid,doctor:currentUser.name,date:s.date,shift:s.shift});
-      });
-      return{...r,offers:newOffers};
-    }));
-    showToast(`${myShifts.length} CPU-Dienst(e) angeboten`);
+    // Always show picker so doctor chooses
+    setTradePickerReq({...req,isCpu:true});
+    setTradePickerShifts(myShifts.map(s=>({...s,selected:false})));
   }
 
   function cpuAcceptOffer(req,offer){
@@ -1143,12 +1184,23 @@ export default function App() {
       [offer.date]:{...offerDateCpu,[offer.shift]:req.from}
     }}));
     setCpuTrades(cpuTrades.map(r=>r.id===req.id?{...r,status:"accepted"}:r));
+    setSwapFlash([req.date,offer.date]);
+    setTimeout(()=>setSwapFlash([]),2000);
     showSuccess(`🎉 CPU-Dienst getauscht mit ${offer.doctor}`);
   }
 
   function addDoctor(){
     const name=newDocName.trim(),mail=newDocEmail.trim().toLowerCase();
-    if(!name||!mail||doctors.includes(name)||users.some(u=>u.email===mail))return;
+    if(!name||!mail)return;
+    // Check if this is a removed doctor being re-added
+    const removed=users.find(u=>u.name===name&&u.role==="removed");
+    if(removed){
+      setUsers(o=>o.map(u=>u.name===name?{...u,role:"doctor"}:u));
+      setInclDocs(o=>({...o,[name]:true}));
+      setNewDocName("");setNewDocEmail("");showToast(`${name} wiederhergestellt`);
+      return;
+    }
+    if(doctors.includes(name)||users.some(u=>u.email===mail))return;
     const next=[...users,{name,email:mail,password:"1234",role:"doctor"}]
       .sort((a,b)=>{if(a.role!==b.role)return a.role==="doctor"?-1:1;return a.name.localeCompare(b.name,"de",{sensitivity:"base"});});
     setUsers(next);setInclDocs(o=>({...o,[name]:true}));
@@ -1319,9 +1371,9 @@ export default function App() {
 
             <div style={{display:"flex",flexDirection:"column",gap:4}}>
               {tradePickerShifts.map(s=>{
-                const icons={visit:Stethoscope,day:Sun,night:Moon};
-                const names={visit:"Vd",day:"TD",night:"ND"};
-                const Icon=icons[s.shift];
+                const icons={visit:Stethoscope,day:Sun,night:Moon,early:Sun,early2:Sun,late:Moon};
+                const names={visit:"Vd",day:"TD",night:"ND",early:"Früh",early2:"Früh",late:"Spät"};
+                const Icon=icons[s.shift]||Sun;
                 return(
                   <label key={s.date+s.shift} style={{display:"flex",alignItems:"center",gap:10,padding:"8px 10px",background:s.selected?"#f0f9ff":"#fafafa",border:"1.5px solid "+(s.selected?"#121826":"#e5e7eb"),borderRadius:8,cursor:"pointer",transition:"all .12s"}}>
                     <Icon size={14} style={{color:"#6b7280",flexShrink:0}}/>
@@ -1337,7 +1389,7 @@ export default function App() {
 
             <div style={{display:"flex",gap:8,marginTop:14}}>
               <button onClick={()=>{setTradePickerReq(null);setTradePickerShifts([]);}} style={{flex:1,padding:"8px 0",background:"#f4f5f7",border:"1px solid #e5e7eb",borderRadius:7,fontSize:12,fontWeight:500,cursor:"pointer",fontFamily:"inherit",color:"#6b7280"}}>Abbrechen</button>
-              <button onClick={()=>{const sel=tradePickerShifts.filter(s=>s.selected);if(!sel.length){showToast("Mindestens einen Dienst wählen.");return;}submitTradeOffers(tradePickerReq,sel);}} style={{flex:1,padding:"8px 0",background:"#121826",border:"none",borderRadius:7,fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"inherit",color:"#fff",transition:"background .12s"}} onMouseEnter={e=>e.currentTarget.style.background="#1e2a3d"} onMouseLeave={e=>e.currentTarget.style.background="#121826"}>
+              <button onClick={()=>{const sel=tradePickerShifts.filter(s=>s.selected);if(!sel.length){showToast("Mindestens einen Dienst wählen.");return;}if(tradePickerReq.isCpu){setCpuTrades(prev=>prev.map(r=>{if(r.id!==tradePickerReq.id)return r;const no=[...(r.offers||[])];sel.forEach(s=>{const oid=`${r.id}-${currentUser.name}-${s.date}-${s.shift}`;if(!no.some(o=>o.id===oid))no.push({id:oid,doctor:currentUser.name,date:s.date,shift:s.shift});});return{...r,offers:no};}));setTradePickerReq(null);setTradePickerShifts([]);showToast(sel.length+" CPU-Dienst(e) angeboten");}else{submitTradeOffers(tradePickerReq,sel);}}} style={{flex:1,padding:"8px 0",background:"#121826",border:"none",borderRadius:7,fontSize:12,fontWeight:600,cursor:"pointer",fontFamily:"inherit",color:"#fff",transition:"background .12s"}} onMouseEnter={e=>e.currentTarget.style.background="#1e2a3d"} onMouseLeave={e=>e.currentTarget.style.background="#121826"}>
                 Anbieten ({tradePickerShifts.filter(s=>s.selected).length})
               </button>
             </div>
@@ -1450,6 +1502,7 @@ export default function App() {
                 if(mine&&!mySick)cls+=" mine";
                 if(req)cls+=" flagged";
                 if(sickOpen)cls+=" sick";
+                if(swapFlash.includes(date))cls+=" swap-flash";
                 const myShift=a.visit===currentUser.name?"visit":a.day===currentUser.name?"day":a.night===currentUser.name?"night":null;
                 return(
                   <div key={date} className={cls}>
@@ -1669,6 +1722,7 @@ export default function App() {
                     if(isToday)cls+=" tod";
                     if(myCpuHere&&!myCpuSick)cls+=" mine";
                     if(cpuSickHere)cls+=" sick";
+                    if(swapFlash.includes(date))cls+=" swap-flash";
                     return(
                       <div key={date} className={cls} style={{position:"relative"}}>
                         <div className="cc-head"><div className="dn"><span>{day}</span>
@@ -1748,6 +1802,56 @@ export default function App() {
                     })}
                   </div>
                 )}
+
+                {/* CPU Monatsübersicht for user */}
+                <div style={{marginTop:12,overflowX:"auto"}}>
+                  <div style={{fontSize:12,fontWeight:600,color:"#334e68",marginBottom:6}}>CPU Monatsübersicht</div>
+                  <table style={{borderCollapse:"collapse",fontSize:10,whiteSpace:"nowrap"}}>
+                    <thead>
+                      <tr>
+                        <th style={{padding:"4px 8px",textAlign:"left",fontWeight:600,color:"#243b53",borderBottom:"2px solid #c8d6e5",position:"sticky",left:0,background:"#fff",zIndex:1}}>Arzt</th>
+                        {days.map(d=>{
+                          const sp=isSpecial(year,month,d);
+                          return <th key={d} style={{padding:"4px 3px",textAlign:"center",fontWeight:sp?700:500,color:sp?"#334e68":"#9ca3af",borderBottom:"2px solid #c8d6e5",background:sp?"#f0f4f8":"#fff",minWidth:26}}><div style={{fontSize:7}}>{wdShort(year,month,d)}</div>{d}</th>;
+                        })}
+                        <th style={{padding:"4px 6px",textAlign:"center",fontWeight:700,color:"#121826",borderBottom:"2px solid #c8d6e5"}}>Std</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {cpuDoctors.filter(d=>users.some(u=>u.name===d)).map(doc=>{
+                        let fd=0,sd=0,fw=0;
+                        Object.entries(cpuAssignments).forEach(([date,c])=>{
+                          const dt=new Date(date+"T00:00:00");
+                          const sp=isSpecial(dt.getFullYear(),dt.getMonth(),dt.getDate());
+                          if(c.early===doc||c.early2===doc){if(sp)fw++;else fd++;}
+                          if(c.late===doc)sd++;
+                        });
+                        const hours=fd*8+sd*8+fw*11.75;
+                        return(
+                          <tr key={doc} style={{borderBottom:"1px solid #e8eef4",fontWeight:doc===currentUser.name?600:400}}>
+                            <td style={{padding:"4px 8px",fontWeight:doc===currentUser.name?700:500,borderBottom:"1px solid #e8eef4",position:"sticky",left:0,background:doc===currentUser.name?"#f0f4f8":"#fff",zIndex:1}}>{doc}</td>
+                            {days.map(d=>{
+                              const date=isoDate(year,month,d);
+                              const c=cpuAssignments[date]||emptyCPU();
+                              const sp=isSpecial(year,month,d);
+                              const inn2Day=(genByM[key]||{})[date]||emptyA();
+                              const hasND=inn2Day.night===doc;
+                              const hasTD=inn2Day.day===doc&&sp;
+                              let label="";let bg="#fff";let color="#e5e7eb";
+                              if(c.early===doc||c.early2===doc){label=sp?"FW":"F";bg="#f0f4f8";color="#334e68";}
+                              else if(c.late===doc){label="S";bg="#dfe6ed";color="#243b53";}
+                              else if(hasND){label="ND";bg="#f5f3ff";color="#5b21b6";}
+                              else if(hasTD){label="TD";bg="#eff6ff";color="#1e40af";}
+                              return <td key={d} style={{padding:"3px 2px",textAlign:"center",fontWeight:label?700:400,fontSize:9,background:sp&&!label?"#f8f9fb":bg,color,border:"1px solid #f0f0f0"}}>{label||"–"}</td>;
+                            })}
+                            <td style={{padding:"4px 6px",textAlign:"center",fontWeight:700,fontSize:10,color:"#121826"}}>{hours?hours.toFixed(hours%1?2:0):""}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                  <div style={{marginTop:4,fontSize:9,color:"#9ca3af"}}>F = Früh 8h · S = Spät 8h · FW = WE/Feiertag 11,75h · <span style={{color:"#7c3aed"}}>ND</span> / <span style={{color:"#1e40af"}}>TD</span> = Hausdienst</div>
+                </div>
               </div>
             )}
           </div>
@@ -1930,7 +2034,7 @@ export default function App() {
               )}
               <div className="aarow">
                 <button style={{display:"inline-flex",alignItems:"center",gap:6,padding:"7px 13px",borderRadius:7,fontSize:12,fontWeight:500,cursor:"pointer",border:"1.5px solid #fed7aa",background:"#fff7ed",color:"#c2410c",fontFamily:"inherit",transition:"all .12s"}} onClick={()=>{setApprovedM(o=>({...o,[key]:false}));setPlanGenerated(o=>({...o,[key]:true}));}}>Abstimmung re-öffnen</button>
-                <button style={{display:"inline-flex",alignItems:"center",gap:6,padding:"7px 13px",borderRadius:7,fontSize:12,fontWeight:500,cursor:"pointer",border:"none",background:"#121826",color:"#fff",fontFamily:"inherit",transition:"all .15s"}} onClick={generatePlan} disabled={pastMonth} onMouseEnter={e=>e.currentTarget.style.background="#1e2a3d"} onMouseLeave={e=>e.currentTarget.style.background="#121826"}>Generieren</button>
+                <button style={{display:"inline-flex",alignItems:"center",gap:6,padding:"7px 13px",borderRadius:7,fontSize:12,fontWeight:500,cursor:"pointer",border:"none",background:"#121826",color:"#fff",fontFamily:"inherit",transition:"all .15s"}} onClick={generatePlan} disabled={pastMonth||inn2Loading} onMouseEnter={e=>e.currentTarget.style.background="#1e2a3d"} onMouseLeave={e=>e.currentTarget.style.background="#121826"}>{inn2Loading?<><span className="cpu-spinner" style={{borderColor:"rgba(255,255,255,.3)",borderTopColor:"#fff"}}/>Generiere...</>:"Generieren"}</button>
                 <button style={{display:"inline-flex",alignItems:"center",gap:8,padding:"10px 22px",borderRadius:8,fontSize:13,fontWeight:600,cursor:"pointer",border:"none",background:"#121826",color:"#fff",fontFamily:"inherit",letterSpacing:".01em",transition:"all .15s"}} onClick={approvePlan} onMouseEnter={e=>e.currentTarget.style.background="#1e2a3d"} onMouseLeave={e=>e.currentTarget.style.background="#121826"}><CheckCircle2 size={15}/>Dienstplan freigeben</button>
                 {approved&&<span style={{fontSize:11,fontWeight:600,color:"#166534",background:"#dcfce7",padding:"4px 10px",borderRadius:20,display:"flex",alignItems:"center",gap:4}}><CheckCircle2 size={12}/>Freigegeben</span>}
               </div>
@@ -2017,9 +2121,10 @@ export default function App() {
             </div>
 
 
+
             {/* Matrix + Teilnehmer merged */}
             <div className="sc">
-              <div style={{fontSize:16,fontWeight:700,marginBottom:3,letterSpacing:"-.01em",color:"#121826",display:"flex",alignItems:"baseline",gap:8}}>Verfügbarkeitsmatrix für INN2 <span style={{fontSize:12,fontWeight:500,color:"#9ca3af"}}>{monthTitle}</span></div>
+              <div style={{fontSize:16,fontWeight:700,marginBottom:3,letterSpacing:"-.01em",color:"#121826",display:"flex",alignItems:"baseline",gap:8}}>Verfügbarkeitsmatrix <span style={{fontSize:13,fontWeight:500,color:"#6b7280"}}>{monthTitle}</span></div>
               <div style={{display:"flex",flexWrap:"wrap",gap:10,marginBottom:10,fontSize:11,color:"#9ca3af",alignItems:"center"}}>
                 <span style={{display:"flex",alignItems:"center",gap:4}}><input type="checkbox" checked disabled style={{accentColor:"#121826",width:13,height:13}}/>Teilnehmer</span>
                 <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:18,height:18,borderRadius:4,background:"#fef2f2",border:"1px solid #fecaca",display:"inline-flex",alignItems:"center",justifyContent:"center"}}><X size={10} color="#dc2626"/></span>Entfernen</span>
@@ -2042,7 +2147,7 @@ export default function App() {
                       <td>
                         <div style={{display:"flex",alignItems:"center",gap:5}}>
                           <input type="checkbox" checked={inclDocs[doc]!==false} onChange={e=>setInclDocs(o=>({...o,[doc]:e.target.checked}))} style={{accentColor:"#121826",width:13,height:13,cursor:"pointer",flexShrink:0}}/>
-                          <span style={{flex:1,fontSize:11,fontWeight:inclDocs[doc]!==false?600:400,letterSpacing:".01em"}}>{doc}</span>
+                          <span style={{flex:1,fontSize:11,fontWeight:inclDocs[doc]!==false?600:400,letterSpacing:".01em"}}>{doc}{cpuDoctors.includes(doc)&&<span style={{fontSize:8,fontWeight:600,color:"#334e68",background:"#f0f4f8",border:"1px solid #c8d6e5",borderRadius:3,padding:"1px 4px",marginLeft:4}}>CPU</span>}</span>
                           {confirmDelete===doc?(
                             <div style={{display:"flex",alignItems:"center",gap:2}}>
                               <button style={{background:"#dc2626",border:"none",borderRadius:4,cursor:"pointer",color:"#fff",fontSize:8,fontWeight:600,padding:"2px 5px",fontFamily:"inherit"}} onClick={()=>{removeDoctor(doc);setConfirmDelete(null);}}>Entfernen</button>
@@ -2056,7 +2161,7 @@ export default function App() {
                       {days.map(day=>{
                         const date=isoDate(year,month,day);
                         const code=avail[doc]?.[date]||"";
-                        const multi=code==="DW"&&votes(avail,date,"DW").length>1;
+                        const multi=["DW","TW","NW"].includes(code)&&votes(avail,date,code).length>1;
                         const info=CODES[code]||CODES[""];
                         return(
                           <td key={date} style={{padding:2}}>
@@ -2073,12 +2178,43 @@ export default function App() {
                 <input placeholder="Benutzername" value={newDocEmail} onChange={e=>setNewDocEmail(e.target.value)} style={{flex:1,padding:"6px 10px",border:"1px solid #e5e7eb",borderRadius:6,fontSize:12,fontFamily:"inherit"}} onKeyDown={e=>e.key==="Enter"&&addDoctor()}/>
                 <button className="btn bn" onClick={addDoctor}>Hinzufügen</button>
               </div>
-              <p style={{fontSize:11,color:"#9ca3af",marginTop:5}}>Standardpasswort: 1234</p>
             </div>
+
+            {/* Urlaubsüberschneidung */}
+            {(()=>{
+              const activeCPU=cpuDoctors.filter(d=>users.some(u=>u.name===d));
+              const inn2Overlap={};const cpuOverlap={};
+              days.forEach(d=>{
+                const date=isoDate(year,month,d);
+                const inn2Names=doctors.filter(doc=>!activeCPU.includes(doc)&&avail[doc]?.[date]==="U");
+                const cpuNames=activeCPU.filter(doc=>avail[doc]?.[date]==="U");
+                if(inn2Names.length>=5) inn2Overlap[date]=inn2Names;
+                if(cpuNames.length>=2) cpuOverlap[date]=cpuNames;
+              });
+              if(!Object.keys(inn2Overlap).length&&!Object.keys(cpuOverlap).length)return null;
+              return(
+                <div style={{background:"#fdf4ff",border:"1.5px solid #e9d5ff",borderRadius:10,padding:"12px 16px",marginBottom:2,display:"flex",alignItems:"flex-start",gap:10}}>
+                  <div style={{width:28,height:28,borderRadius:"50%",background:"#9333ea",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0}}><Palmtree size={14} color="#fff"/></div>
+                  <div style={{flex:1}}>
+                    <div style={{fontSize:13,fontWeight:700,color:"#6b21a8",marginBottom:4}}>Urlaubsüberschneidung</div>
+                    {Object.entries(inn2Overlap).map(([date,names])=>(
+                      <div key={"i"+date} style={{fontSize:11,color:"#7c3aed",marginBottom:3}}>
+                        <strong>{fmtDate(date)}:</strong> {names.length} INN2-Ärzte im Urlaub — <span style={{fontWeight:500}}>{names.join(", ")}</span>
+                      </div>
+                    ))}
+                    {Object.entries(cpuOverlap).map(([date,names])=>(
+                      <div key={"c"+date} style={{fontSize:11,color:"#7c3aed",marginBottom:3}}>
+                        <strong>{fmtDate(date)}:</strong> {names.length} CPU-Ärzte im Urlaub — <span style={{fontWeight:500}}>{names.join(", ")}</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
 
             {/* ── CPU (Chest Pain Unit) ── */}
             <div className="sc">
-              <div style={{fontSize:16,fontWeight:700,color:"#334e68",display:"flex",alignItems:"center",gap:8,letterSpacing:"-.01em"}}>🫀 Chest Pain Unit <span style={{fontSize:12,fontWeight:500,color:"#9fb3c8"}}>(CPU)</span></div>
+              <div style={{fontSize:16,fontWeight:700,color:"#334e68",display:"flex",alignItems:"baseline",gap:8,letterSpacing:"-.01em"}}>🫀 Chest Pain Unit <span style={{fontSize:13,fontWeight:500,color:"#9fb3c8"}}>{monthTitle}</span></div>
 
               {/* CPU Doctor list with remove/add */}
               <div style={{display:"flex",flexWrap:"wrap",gap:5,marginBottom:8}}>
@@ -2099,7 +2235,7 @@ export default function App() {
 
               <div style={{display:"flex",flexWrap:"wrap",gap:7,marginBottom:14}}>
                 {cpuApproved&&<button style={{display:"inline-flex",alignItems:"center",gap:6,padding:"7px 13px",borderRadius:7,fontSize:12,fontWeight:500,cursor:"pointer",border:"1.5px solid #fecdd3",background:"#fff1f2",color:"#9f1239",fontFamily:"inherit",transition:"all .12s"}} onClick={()=>setCpuApprovedM(o=>({...o,[key]:false}))}>Abstimmung re-öffnen</button>}
-                <button className="btn bn" onClick={generateCPU} disabled={pastMonth}>CPU Generieren</button>
+                <button className="btn bn" onClick={generateCPU} disabled={pastMonth||cpuLoading}>{cpuLoading?<><span className="cpu-spinner"/>Generiere...</>:"CPU Generieren"}</button>
                 <button style={{display:"inline-flex",alignItems:"center",gap:8,padding:"10px 22px",borderRadius:8,fontSize:13,fontWeight:600,cursor:"pointer",border:"none",background:"#121826",color:"#fff",fontFamily:"inherit",transition:"all .15s"}} onClick={approveCPU} onMouseEnter={e=>e.currentTarget.style.background="#1e2a3d"} onMouseLeave={e=>e.currentTarget.style.background="#121826"}><CheckCircle2 size={15}/>CPU freigeben</button>
                 {cpuApproved&&<span style={{fontSize:11,fontWeight:600,color:"#166534",background:"#dcfce7",padding:"4px 10px",borderRadius:20,display:"flex",alignItems:"center",gap:4}}><CheckCircle2 size={12}/>Freigegeben</span>}
               </div>
@@ -2157,6 +2293,85 @@ export default function App() {
                     </div>
                   );
                 })}
+              </div>
+            </div>
+            {/* CPU Monatsübersicht + Stunden */}
+            <div className="sc">
+              <div style={{fontSize:14,fontWeight:600,color:"#334e68",marginBottom:8}}>CPU Monatsübersicht — {monthTitle}</div>
+              <div style={{overflowX:"auto"}}>
+                <table style={{borderCollapse:"collapse",fontSize:10,whiteSpace:"nowrap"}}>
+                  <thead>
+                    <tr>
+                      <th style={{padding:"4px 8px",textAlign:"left",fontWeight:600,color:"#243b53",borderBottom:"2px solid #c8d6e5",position:"sticky",left:0,background:"#fff",zIndex:1}}>Arzt</th>
+                      {days.map(d=>{
+                        const sp=isSpecial(year,month,d);
+                        return <th key={d} style={{padding:"4px 3px",textAlign:"center",fontWeight:sp?700:500,color:sp?"#334e68":"#9ca3af",borderBottom:"2px solid #c8d6e5",background:sp?"#f0f4f8":"#fff",minWidth:26}}><div style={{fontSize:7}}>{wdShort(year,month,d)}</div>{d}</th>;
+                      })}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cpuDoctors.filter(d=>users.some(u=>u.name===d)).map(doc=>(
+                      <tr key={doc}>
+                        <td style={{padding:"4px 8px",fontWeight:500,borderBottom:"1px solid #e8eef4",position:"sticky",left:0,background:"#fff",zIndex:1}}>{doc}</td>
+                        {days.map(d=>{
+                          const date=isoDate(year,month,d);
+                          const c=cpuAssignments[date]||emptyCPU();
+                          const sp=isSpecial(year,month,d);
+                          const inn2Day=(genByM[key]||{})[date]||emptyA();
+                          // Check INN2 shifts for this CPU doctor
+                          const hasND=inn2Day.night===doc;
+                          const hasTD=inn2Day.day===doc&&sp;
+                          let label="";let bg="#fff";let color="#e5e7eb";
+                          if(c.early===doc||c.early2===doc){label=sp?"FW":"F";bg="#f0f4f8";color="#334e68";}
+                          else if(c.late===doc){label="S";bg="#dfe6ed";color="#243b53";}
+                          else if(hasND){label="ND";bg="#f5f3ff";color="#5b21b6";}
+                          else if(hasTD){label="TD";bg="#eff6ff";color="#1e40af";}
+                          return <td key={d} style={{padding:"3px 2px",textAlign:"center",fontWeight:label&&label!=="–"?700:400,fontSize:9,background:sp&&!label?"#f8f9fb":bg,color,border:"1px solid #f0f0f0"}}>{label||"–"}</td>;
+                        })}
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Hours summary */}
+              <div style={{marginTop:12}}>
+                <table style={{width:"100%",borderCollapse:"collapse",fontSize:12}}>
+                  <thead>
+                    <tr style={{background:"#f0f4f8"}}>
+                      <th style={{padding:"6px 12px",textAlign:"left",fontWeight:600,color:"#243b53",borderBottom:"2px solid #c8d6e5"}}>Arzt</th>
+                      <th style={{padding:"6px 8px",textAlign:"center",fontWeight:600,color:"#334e68",borderBottom:"2px solid #c8d6e5"}}>FD</th>
+                      <th style={{padding:"6px 8px",textAlign:"center",fontWeight:600,color:"#334e68",borderBottom:"2px solid #c8d6e5"}}>SD</th>
+                      <th style={{padding:"6px 8px",textAlign:"center",fontWeight:600,color:"#334e68",borderBottom:"2px solid #c8d6e5"}}>WE/FT</th>
+                      <th style={{padding:"6px 8px",textAlign:"center",fontWeight:600,color:"#334e68",borderBottom:"2px solid #c8d6e5"}}>Gesamt</th>
+                      <th style={{padding:"6px 8px",textAlign:"center",fontWeight:700,color:"#121826",borderBottom:"2px solid #c8d6e5"}}>Stunden</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {cpuDoctors.filter(d=>users.some(u=>u.name===d)).map(doc=>{
+                      let fd=0,sd=0,fw=0;
+                      Object.entries(cpuAssignments).forEach(([date,c])=>{
+                        const dt=new Date(date+"T00:00:00");
+                        const sp=isSpecial(dt.getFullYear(),dt.getMonth(),dt.getDate());
+                        if(c.early===doc||c.early2===doc){if(sp)fw++;else fd++;}
+                        if(c.late===doc)sd++;
+                      });
+                      const hours=fd*8+sd*8+fw*11.75;
+                      const total=fd+sd+fw;
+                      return(
+                        <tr key={doc} style={{borderBottom:"1px solid #e8eef4"}}>
+                          <td style={{padding:"6px 12px",fontWeight:500}}>{doc}</td>
+                          <td style={{padding:"6px 8px",textAlign:"center"}}>{fd||"–"}</td>
+                          <td style={{padding:"6px 8px",textAlign:"center",background:"#f8fafb"}}>{sd||"–"}</td>
+                          <td style={{padding:"6px 8px",textAlign:"center"}}>{fw||"–"}</td>
+                          <td style={{padding:"6px 8px",textAlign:"center",fontWeight:600,background:"#f8fafb"}}>{total||"–"}</td>
+                          <td style={{padding:"6px 8px",textAlign:"center",fontWeight:700,color:"#121826"}}>{total?hours.toFixed(hours%1?2:0)+"h":"–"}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                <div style={{marginTop:4,fontSize:10,color:"#9ca3af"}}>F = Früh 8h · S = Spät 8h · FW = WE/Feiertag 11,75h · <span style={{color:"#7c3aed"}}>ND</span> / <span style={{color:"#1e40af"}}>TD</span> = Hausdienst</div>
               </div>
             </div>
 
