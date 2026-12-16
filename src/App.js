@@ -1,5 +1,6 @@
 import React, { useMemo, useState, useEffect } from "react";
-import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Download, Flag, LogOut, Repeat2, ShieldCheck, X, Moon, Sun, Stethoscope, LayoutGrid, User, Settings, Save, Palmtree, KeyRound, UserPlus, Sunrise, Sunset } from "lucide-react";
+import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Download, Flag, LogOut, Repeat2, ShieldCheck, X, Moon, Sun, Stethoscope, LayoutGrid, User, Settings, Save, KeyRound } from "lucide-react";
+const Palmtree = (props) => <svg xmlns="http://www.w3.org/2000/svg" width={props.size||24} height={props.size||24} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><path d="M13 8c0-2.76-2.46-5-5.5-5-1.84 0-3.46.96-4.42 2.4"/><path d="M13 7.14A5.82 5.82 0 0 1 16.5 6c3.04 0 5.5 2.24 5.5 5"/><path d="M13 11a5.5 5.5 0 0 0-4.28-5.36"/><path d="M13 11a5.5 5.5 0 0 1 4.28-5.36"/><path d="M10 17v4h4v-4"/><path d="M12 11v6"/></svg>;
 
 // ─── Doctor roster ────────────────────────────────────────────────────────────
 
@@ -30,7 +31,6 @@ const doctorsSeed = [
   { name: "Reichling",     email: "reichling",     password: "1234", role: "doctor" },
   { name: "Schönbeck",     email: "schoenboeck",   password: "1234", role: "doctor" },
   { name: "Shenavai",      email: "shenavai",      password: "1234", role: "doctor" },
-  { name: "Simon",         email: "simon",         password: "1234", role: "doctor" },
   { name: "Admin",         email: "admin",         password: "1234", role: "admin"  },
 ];
 
@@ -50,6 +50,22 @@ const CODES = {
 
 // ─── CPU (Chest Pain Unit) ──────────────────────────────────────────────────
 
+const URLAUB_TOTAL = 30; // days per year
+const EMPTY_DAYS = []; // stable identity, so an empty selection never re-renders
+// Staffing pressure per day: calm at 1-2, warning at 3-4, critical from 5.
+const URLAUB_MAX_PARALLEL = 5; // 5 or more away on one day is critical
+function urlaubLoadStyle(n){
+  if(!n)        return {background:"#fff",      color:"#d1d5db"};
+  if(n===1)     return {background:"#f0fdf4",   color:"#15803d"};
+  if(n===2)     return {background:"#dcfce7",   color:"#15803d"};
+  if(n===3)     return {background:"#fef9c3",   color:"#a16207"};
+  if(n===4)     return {background:"#fde047",   color:"#713f12"};
+  return             {background:"#dc2626",   color:"#fff"};      // 5+
+}
+const MONTH_NAMES = Array.from({length:12},(_,i)=>
+  new Intl.DateTimeFormat("de-DE",{month:"long"}).format(new Date(2020,i,1)));
+// Preview stores nothing: requests live only in the open page.
+const USE_CLOUD = false;
 const cpuDoctors_INIT = ["Asatiani", "Brenzel", "Nguyen", "Osipova", "Rahal"];
 function emptyCPU() { return { early: "", early2: "", late: "" }; }
 
@@ -128,6 +144,32 @@ function wdShort(y, m, d)   { return new Intl.DateTimeFormat("de-DE",{weekday:"s
 function monthLong(y, m)    { return new Intl.DateTimeFormat("de-DE",{month:"long",year:"numeric"}).format(new Date(y,m,1)); }
 function addDays(date, n)   { const r=new Date(date); r.setDate(r.getDate()+n); return r; }
 function isPast(y, m, now)  { return y<now.getFullYear()||(y===now.getFullYear()&&m<now.getMonth()); }
+// Collapses a list of ISO days into consecutive blocks, so "5,6,7,10" reads as
+// two ranges rather than four separate days.
+function groupRanges(dates){
+  const sorted=[...new Set(dates)].filter(Boolean).sort();
+  const out=[];
+  let start=null,prev=null;
+  for(const d of sorted){
+    if(start===null){start=d;prev=d;continue;}
+    const p=new Date(prev+"T00:00:00");
+    p.setDate(p.getDate()+1);
+    const nextIso=isoDate(p.getFullYear(),p.getMonth(),p.getDate());
+    if(d===nextIso){prev=d;}
+    else{out.push([start,prev]);start=d;prev=d;}
+  }
+  if(start!==null)out.push([start,prev]);
+  return out;
+}
+function daysBetween(a,b){
+  return Math.round((new Date(b+"T00:00:00")-new Date(a+"T00:00:00"))/86400000)+1;
+}
+
+// A single calendar day already in the past (local time), for vacation requests.
+function isPastDay(iso){
+  const t=new Date(); t.setHours(0,0,0,0);
+  return new Date(iso+"T00:00:00")<t;
+}
 function isSat(y, m, d)    { return new Date(y,m,d).getDay()===6; }
 function isSun(y, m, d)    { return new Date(y,m,d).getDay()===0; }
 function isWknd(y, m, d)   { const w=new Date(y,m,d).getDay(); return w===0||w===6; }
@@ -239,8 +281,12 @@ function schedule(docs,avail,y,m) {
 
 const css = `
   @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
+  :root{color-scheme:light}
   *{box-sizing:border-box;margin:0;padding:0}
   body{font-family:'Inter',sans-serif;background:#f6f7f9;color:#121826;-webkit-font-smoothing:antialiased}
+  /* Every form control states its own colours, so no OS theme can hide text. */
+  input,select,textarea,option{color:#121826;background-color:#fff}
+  option{color:#121826}
   .app{min-height:100vh;background:#f6f7f9;max-width:100vw;overflow-x:hidden}
 
   /* Login */
@@ -376,7 +422,7 @@ const css = `
   .sbh.v{color:#c2410c}
   .sbh.t{color:#1d4ed8}
   .sbh.n{color:#5b21b6}
-  .ssel{width:100%;padding:3px 5px;border:1px solid #e5e7eb;border-radius:4px;font-size:10px;font-family:inherit;background:#fff;cursor:pointer}
+  .ssel{width:100%;padding:3px 5px;border:1px solid #e5e7eb;border-radius:4px;font-size:10px;font-family:inherit;background:#fff;color:#121826;cursor:pointer}
   .rmv{background:none;border:none;cursor:pointer;opacity:.45;color:inherit;display:flex;align-items:center;padding:0;transition:all .12s}
   .rmv:hover{opacity:1;color:#dc2626}
   .rmv:hover{opacity:1}
@@ -616,12 +662,40 @@ export default function App() {
   const [pwNew, setPwNew]             = useState("");
   const [pwNew2, setPwNew2]           = useState("");
   // Urlaub: { doctorName: ["2026-01-05", ...] }
+  // Preview keeps nothing between visits: always start empty.
   const [urlaubDays, setUrlaubDays]   = useState({});
   // Urlaub picker state
   const [urlaubPickYear, setUrlaubPickYear]   = useState(today.getFullYear());
   const [urlaubPickMonth, setUrlaubPickMonth] = useState(today.getMonth());
+  // Days clicked but not yet submitted, kept PER DOCTOR. A single shared array
+  // leaked one doctor's unsubmitted picks onto the next person to log in.
+  const [urlaubSelMap, setUrlaubSelMap] = useState({});
+  const urlaubSel = (currentUser&&urlaubSelMap[currentUser.name])||EMPTY_DAYS;
+  function setUrlaubSel(updater){
+    if(!currentUser)return;
+    const name=currentUser.name;
+    setUrlaubSelMap(prev=>{
+      const cur=prev[name]||EMPTY_DAYS;
+      const next=typeof updater==="function"?updater(cur):updater;
+      return{...prev,[name]:next};
+    });
+  }
   const [urlaubFrom, setUrlaubFrom] = useState("");
   const [urlaubTo, setUrlaubTo]     = useState("");
+  // Urlaub requests: [{id, doctor, from, to, days:[], status:"pending"|"approved"|"rejected", note:""}]
+  const [urlaubRequests, setUrlaubRequests] = useState([]);
+  // Requests belonging to doctors who have since been removed must not keep
+  // appearing for approval or counting towards the notification badge.
+  const activeRequests = useMemo(
+    ()=>urlaubRequests.filter(r=>r&&doctors.includes(r.doctor)),[urlaubRequests,doctors]);
+  const [adminUrlaubYear, setAdminUrlaubYear] = useState(today.getFullYear());
+  const [adminUrlaubMonth, setAdminUrlaubMonth] = useState(today.getMonth());
+  // Admin Urlaub assign state
+  const yearChoices = useMemo(()=>{
+    const base=new Date().getFullYear();
+    return [base-1,base,base+1,base+2];
+  },[]);
+  const [urlaubDetailDoc, setUrlaubDetailDoc] = useState(null); // name shown in the year overview
 
   const key       = monthKey(year,month);
   const isAdmin   = currentUser?.role==="admin";
@@ -629,11 +703,92 @@ export default function App() {
   const pastMonth = isPast(year,month,today);
   const days      = useMemo(()=>Array.from({length:daysInMonth(year,month)},(_,i)=>i+1),[year,month]);
   const selDocs   = useMemo(()=>doctors.filter(d=>inclDocs[d]!==false),[doctors,inclDocs]);
-  const suggested = useMemo(()=>schedule(selDocs,avail,year,month),[selDocs,avail,year,month]);
   const assignments = genByM[key] || {};
   const monthTitle  = monthLong(year,month);
   const holidays    = useMemo(()=>holidaysRLP(year),[year]);
   const todayStr    = isoDate(today.getFullYear(),today.getMonth(),today.getDate());
+
+  // Persist vacation data to localStorage (fallback / offline copy)
+    
+  // ── Shared cloud storage (Claude artifact db) ───────────────────────────
+  // localStorage is per-browser, so a doctor on one computer can never reach
+  // the admin on another. When the db capability is available we use it as the
+  // shared source of truth; otherwise we silently fall back to localStorage.
+  const [cloudDb, setCloudDb]       = useState(null);
+  useEffect(()=>{
+    // window.claude is injected asynchronously — it is NOT there on first
+    // render. Poll for it before giving up, otherwise we wrongly conclude
+    // that shared storage is unavailable and fall back to this browser only.
+    if(!USE_CLOUD)return; // cloud sync disabled
+    let alive=true,tries=0;
+    const tick=async()=>{
+      if(!alive)return;
+      const c=(typeof window!=="undefined")?window.claude:null;
+      if(c&&typeof c.use==="function"){
+        let d=null;
+        try{ d=await c.use("db"); }catch(e){ d=null; }
+        if(!alive)return;
+        setCloudDb(d||null);
+        return;
+      }
+      if(++tries>60){ if(alive) return; } // ~18s
+      setTimeout(tick,300);
+    };
+    tick();
+    return()=>{alive=false;};
+  },[]);
+
+  // Subscribe to shared vacation data
+  useEffect(()=>{
+    if(!cloudDb)return;
+    let offA=null,offB=null;
+    try{
+      offA=cloudDb.collection("urlaubRequests").onSnapshot(snap=>{
+        const rows=snap.docs.map(d=>d.data()).filter(r=>r&&r.id);
+        // MERGE, never replace: an empty or lagging snapshot must not wipe a
+        // request that was just submitted locally and has not synced yet.
+        setUrlaubRequests(prev=>{
+          const byId=new Map();
+          (prev||[]).forEach(r=>{if(r&&r.id)byId.set(String(r.id),r);});
+          rows.forEach(r=>byId.set(String(r.id),r));
+          return[...byId.values()].sort((a,b)=>(a.id||0)-(b.id||0));
+        });
+      });
+    }catch(e){}
+    try{
+      offB=cloudDb.collection("urlaubDays").onSnapshot(snap=>{
+        const map={};
+        snap.docs.forEach(d=>{const v=d.data();if(v&&v.doctor)map[v.doctor]=v.days||[];});
+        setUrlaubDays(prev=>({...prev,...map})); // merge, never replace
+      });
+    }catch(e){}
+    return()=>{try{offA&&offA();}catch(e){} try{offB&&offB();}catch(e){}};
+  },[cloudDb]);
+
+  const docId=(s)=>String(s).replace(/[^A-Za-z0-9]/g,"_");
+  // .set() returns a Promise — a rejection never reaches a try/catch, so it
+  // has to be caught on the promise or the failure is silent.
+  function cloudPut(path,id,value){
+    if(!cloudDb)return;
+    try{
+      const p=cloudDb.collection(path).doc(String(id)).set(value);
+      if(p&&typeof p.catch==="function")p.catch(()=>{}); // sync is best-effort
+    }catch(e){ /* sync is best-effort */ }
+  }
+  function cloudPutRequest(req){ if(req)cloudPut("urlaubRequests",req.id,req); }
+  function cloudPutDays(doctor,daysList){ if(doctor)cloudPut("urlaubDays",docId(doctor),{doctor,days:daysList}); }
+
+
+
+  // Vacation balance helper
+  function urlaubUsed(doc, yr){
+    return (urlaubDays[doc]||[]).filter(d=>{const dt=new Date(d+"T00:00:00");return dt.getFullYear()===yr;}).length;
+  }
+  function urlaubPending(doc, yr){
+    return urlaubRequests.filter(r=>r.status==="pending"&&r.doctor===doc&&Array.isArray(r.days)&&r.days.some(d=>new Date(d+"T00:00:00").getFullYear()===yr))
+      .reduce((sum,r)=>sum+(r.days||[]).filter(d=>new Date(d+"T00:00:00").getFullYear()===yr).length,0);
+  }
+  function urlaubRemaining(doc, yr){ return URLAUB_TOTAL - urlaubUsed(doc,yr); }
   const blanks      = blanksBefore(year,month);
   const cpuAssignments = cpuGenByM[key] || {};
   const cpuApproved = Boolean(cpuApprovedM[key]);
@@ -675,7 +830,7 @@ export default function App() {
       }
       return changed?updated:prev;
     });
-  },[year,month,doctors,urlaubDays,currentUser,nextY,nextM,nextMDays]);
+  },[year,month,days,doctors,urlaubDays,currentUser,isAdmin,nextY,nextM,nextMDays]);
 
   function showToast(msg,duration=2400){setToast(msg);setTimeout(()=>setToast(null),duration);}
   function showSuccess(msg){setToast(msg);setTimeout(()=>setToast(null),4000);}
@@ -720,6 +875,7 @@ export default function App() {
     showToast("Passwort geändert ✓");
   }
   function logout(){setCurrentUser(null);setView("calendar");setShowPwChange(false);}
+
   function changeMonth(offset){const n=new Date(year,month+offset,1);setYear(n.getFullYear());setMonth(n.getMonth());setMoveFrom(null);}
 
   function updateCode(doc,date,code){
@@ -727,6 +883,19 @@ export default function App() {
     const [dy,dm]=date.split("-").map(Number);
     const dateMonthKey=monthKey(dy,dm-1);
     if(Boolean(approvedM[dateMonthKey])&&!isAdmin) return;
+    // "U" in Meine Wünsche is the same thing as picking the day in the Urlaub
+    // tab, so the two views stay in step in both directions.
+    if(!isAdmin&&doc===currentUser.name){
+      const granted=(urlaubDays[doc]||[]).includes(date);
+      const pending=urlaubRequests.some(r=>r.status==="pending"&&r.doctor===doc&&Array.isArray(r.days)&&r.days.includes(date));
+      if(code==="U"){
+        if(granted){showToast("Dieser Tag ist bereits genehmigt");return;}
+        if(pending){showToast("Dieser Tag ist bereits beantragt");return;}
+        setUrlaubSel(prev=>prev.includes(date)?prev:[...prev,date]);
+      }else if(!granted&&!pending){
+        setUrlaubSel(prev=>prev.filter(d=>d!==date));
+      }
+    }
     // Block consecutive shift wishes — allow U, kD on any day
     if(code&&code!=="U"&&code!=="kD"&&!isAdmin){
       const dt=new Date(`${date}T00:00:00`);
@@ -751,43 +920,116 @@ export default function App() {
   }
 
   // Toggle a single day as Urlaub for current user
+  // Clicking a day in the doctor's Urlaubskalender must REQUEST the day, not
+  // grant it. It used to write straight into urlaubDays, which self-approved
+  // the vacation and left the admin with nothing to confirm.
   function toggleUrlaubDay(date){
     const name=currentUser.name;
-    setUrlaubDays(prev=>{
-      const cur=prev[name]||[];
-      const next=cur.includes(date)?cur.filter(d=>d!==date):[...cur,date];
-      return{...prev,[name]:next};
-    });
-    setAvail(prev=>{
-      const cur=(prev[name]||{})[date];
-      const newCode=cur==="U"?"":"U";
-      return{...prev,[name]:{...(prev[name]||{}),[date]:newCode}};
-    });
+    if(isAdmin){ // admin keeps direct control
+      setUrlaubDays(prev=>{
+        const cur=prev[name]||[];
+        const next=cur.includes(date)?cur.filter(d=>d!==date):[...cur,date];
+        return{...prev,[name]:next};
+      });
+      return;
+    }
+    if(isPastDay(date)){showToast("Vergangene Tage können nicht beantragt werden");return;}
+    const already=(urlaubDays[name]||[]).includes(date);
+    const pending=urlaubRequests.some(r=>r.status==="pending"&&r.doctor===name&&Array.isArray(r.days)&&r.days.includes(date));
+    if(already){showToast("Dieser Tag ist bereits genehmigt");return;}
+    if(pending){showToast("Dieser Tag ist bereits beantragt");return;}
+    setUrlaubSel(prev=>prev.includes(date)?prev.filter(d=>d!==date):[...prev,date]);
   }
 
-  function applyUrlaubRange(){
+  // One shared notion of a day's vacation state, used by the Urlaub tab and
+  // by Meine Wünsche so the two always agree.
+  function urlaubState(doc,date){
+    if((urlaubDays[doc]||[]).includes(date))return "approved";
+    if(urlaubRequests.some(r=>r.status==="pending"&&r.doctor===doc&&Array.isArray(r.days)&&r.days.includes(date)))return "pending";
+    if(doc===currentUser?.name&&urlaubSel.includes(date))return "selected";
+    return "";
+  }
+
+  // Von/Bis and the calendar now feed the SAME selection, so both are one
+  // request flow instead of two parallel ones.
+  function addRangeToSelection(){
     if(!urlaubFrom||!urlaubTo){showToast("Von- und Bis-Datum eingeben");return;}
-    const start=new Date(urlaubFrom+"T00:00:00");
-    const end=new Date(urlaubTo+"T00:00:00");
+    const start=new Date(urlaubFrom+"T00:00:00"),end=new Date(urlaubTo+"T00:00:00");
     if(start>end){showToast("Von muss vor Bis liegen");return;}
     const name=currentUser.name;
-    const newDays=[];
+    const granted=urlaubDays[name]||[];
+    const add=[];
     const cur=new Date(start);
     while(cur<=end){
-      newDays.push(isoDate(cur.getFullYear(),cur.getMonth(),cur.getDate()));
+      const d=isoDate(cur.getFullYear(),cur.getMonth(),cur.getDate());
+      const pend=urlaubRequests.some(r=>r.status==="pending"&&r.doctor===name&&Array.isArray(r.days)&&r.days.includes(d));
+      if(!granted.includes(d)&&!pend&&!isPastDay(d))add.push(d);
       cur.setDate(cur.getDate()+1);
     }
-    setUrlaubDays(prev=>{
-      const existing=prev[name]||[];
-      return{...prev,[name]:[...new Set([...existing,...newDays])]};
+    if(!add.length){showToast("Diese Tage sind bereits beantragt oder genehmigt");return;}
+    setUrlaubSel(prev=>[...new Set([...prev,...add])]);
+    setUrlaubFrom("");setUrlaubTo("");
+    showToast(add.length+" Tag(e) übernommen");
+  }
+
+  // Turns the clicked days into ONE pending request the admin can confirm.
+  function submitUrlaubSelection(){
+    if(!urlaubSel.length){showToast("Keine Tage ausgewählt");return;}
+    const daysArr=[...urlaubSel].sort();
+    const req={id:Date.now(),doctor:currentUser.name,from:daysArr[0],to:daysArr[daysArr.length-1],
+               days:daysArr,status:"pending",note:""};
+    setUrlaubRequests(prev=>[...prev,req]);
+    cloudPutRequest(req);
+    setUrlaubSel([]);
+    showToast("Urlaubsantrag eingereicht ("+daysArr.length+" Tage)");
+  }
+
+
+
+  // Admin approves vacation request
+  function approveUrlaub(reqId){
+    const req=urlaubRequests.find(r=>r.id===reqId);
+    if(!req)return;
+    // Apply days to urlaubDays and avail
+    setUrlaubDays(ud=>{
+      const existing=ud[req.doctor]||[];
+      return{...ud,[req.doctor]:[...new Set([...existing,...req.days])]};
     });
-    setAvail(prev=>{
-      const updated={...prev,[name]:{...(prev[name]||{})}};
-      newDays.forEach(d=>{updated[name][d]="U";});
+    setAvail(av=>{
+      const updated={...av,[req.doctor]:{...(av[req.doctor]||{})}};
+      req.days.forEach(d=>{updated[req.doctor][d]="U";});
       return updated;
     });
-    setUrlaubFrom("");setUrlaubTo("");
-    showToast(newDays.length+" Urlaubstage eingetragen");
+    setUrlaubRequests(prev=>prev.map(r=>r.id===reqId?{...r,status:"approved"}:r));
+    cloudPutRequest({...req,status:"approved"});
+    cloudPutDays(req.doctor,[...new Set([...(urlaubDays[req.doctor]||[]),...req.days])]);
+    {
+      const yr=new Date(req.from+"T00:00:00").getFullYear();
+      const restAfter=urlaubRemaining(req.doctor,yr)-req.days.length;
+      showToast(restAfter<0
+        ? req.doctor+": genehmigt — Urlaubskonto überzogen ("+restAfter+" Tage)"
+        : req.doctor+": Urlaub genehmigt ("+req.days.length+" Tage, Rest "+restAfter+")");
+    }
+  }
+
+  // Admin rejects vacation request
+  function rejectUrlaub(reqId){
+    const req=urlaubRequests.find(r=>r.id===reqId);
+    setUrlaubRequests(prev=>prev.map(r=>r.id===reqId?{...r,status:"rejected"}:r));
+    if(req)cloudPutRequest({...req,status:"rejected"});
+    showToast("Urlaubsantrag abgelehnt");
+  }
+
+
+  // Admin removes a single vacation day
+  function adminRemoveUrlaubDay(doc,date){
+    setUrlaubDays(prev=>{
+      const cur=prev[doc]||[];
+      const next=cur.filter(d=>d!==date);
+      cloudPutDays(doc,next);
+      return{...prev,[doc]:next};
+    });
+    setAvail(prev=>({...prev,[doc]:{...(prev[doc]||{}),[date]:""}}));
   }
 
   function generatePlan(){
@@ -978,6 +1220,19 @@ export default function App() {
 
   // Check if user would have adjacent shifts after taking a date
   // Check adjacency, optionally excluding dates that are being swapped
+  // Does this doctor already work this very day? wouldHaveAdjacent only looks at
+  // the day before and after, so without these a doctor could pick up a second
+  // shift on a day they are already on duty.
+  function cpuHasShiftOn(doc,date,ignoreShift){
+    const c=(cpuGenByM[key]||{})[date];
+    if(!c)return false;
+    return ["early","early2","late"].some(s=>s!==ignoreShift&&c[s]===doc);
+  }
+  function inn2HasShiftOn(doc,date){
+    const cur=genByM[key]||assignments;
+    return hasDoc(cur[date],doc);
+  }
+
   function wouldHaveAdjacent(doc,date,excludeDates=[]){
     const cur=genByM[key]||assignments;
     const dt=new Date(`${date}T00:00:00`);
@@ -1014,6 +1269,8 @@ export default function App() {
 
   function coverSick(report){
     if(report.from===currentUser.name||isAdmin)return;
+    if(inn2HasShiftOn(currentUser.name,report.date)||cpuHasShiftOn(currentUser.name,report.date)){
+      showToast("Sie haben an diesem Tag bereits einen Dienst.");return;}
     if(wouldHaveAdjacent(currentUser.name,report.date)){showToast("Sie haben bereits einen Dienst am Vor-/Folgetag.");return;}
     const cur=genByM[key]||assignments;
     setGenByM(o=>({...o,[key]:{...cur,[report.date]:{...cur[report.date],[report.shift]:currentUser.name}}}));
@@ -1040,6 +1297,8 @@ export default function App() {
 
   function takeGiveaway(g){
     if(g.from===currentUser.name||isAdmin)return;
+    if(inn2HasShiftOn(currentUser.name,g.date)||cpuHasShiftOn(currentUser.name,g.date)){
+      showToast("Sie haben an diesem Tag bereits einen Dienst.");return;}
     if(wouldHaveAdjacent(currentUser.name,g.date)){showToast("Sie haben bereits einen Dienst am Vor-/Folgetag.");return;}
     const cur=genByM[key]||assignments;
     setGenByM(o=>({...o,[key]:{...cur,[g.date]:{...cur[g.date],[g.shift]:currentUser.name}}}));
@@ -1073,7 +1332,6 @@ export default function App() {
       const inn2=genByM[key]||assignments;
       const inn2Day=inn2[date]||emptyA();
       const dt=new Date(`${date}T00:00:00`);
-      const sp=isSpecial(dt.getFullYear(),dt.getMonth(),dt.getDate());
       // CPU Früh same day rules:
       if(shift==="early"){
         // Block if INN2 Vd or TD same day
@@ -1134,9 +1392,10 @@ export default function App() {
     if(report.from===currentUser.name)return;
     if(!cpuDoctors.includes(currentUser.name)){showToast("Nur CPU-Ärzte können CPU-Dienste übernehmen.");return;}
     const cur=cpuGenByM[key]||{};
-    const existing=cur[report.date]||emptyCPU();
-    const otherShift=report.shift==="early"?existing.late:existing.early;
-    if(otherShift===currentUser.name){showToast("Sie haben bereits den anderen CPU-Dienst an diesem Tag.");return;}
+    if(cpuHasShiftOn(currentUser.name,report.date,report.shift)){
+      showToast("Sie haben bereits einen CPU-Dienst an diesem Tag.");return;}
+    if(inn2HasShiftOn(currentUser.name,report.date)){
+      showToast("Sie haben bereits einen INN2-Dienst an diesem Tag.");return;}
     setCpuGenByM(o=>({...o,[key]:{...cur,[report.date]:{...cur[report.date],[report.shift]:currentUser.name}}}));
     setCpuSick(cpuSick.map(r=>r.id===report.id?{...r,status:"covered",coveredBy:currentUser.name}:r));
     showSuccess(`🎉 CPU-Dienst von ${report.from} übernommen`);
@@ -1174,10 +1433,10 @@ export default function App() {
     const reqDateCpu=cpuCur[req.date]||emptyCPU();
     const offerDateCpu=cpuCur[offer.date]||emptyCPU();
     // After swap: offer.doctor gets req's shift on req.date, req.from gets offer's shift on offer.date
-    const offerDocOther=req.shift==="early"?reqDateCpu.late:reqDateCpu.early;
-    if(offerDocOther===offer.doctor){showToast(`${offer.doctor} hat bereits den anderen CPU-Dienst an diesem Tag.`);return;}
-    const reqFromOther=offer.shift==="early"?offerDateCpu.late:offerDateCpu.early;
-    if(reqFromOther===req.from){showToast(`${req.from} hat bereits den anderen CPU-Dienst an diesem Tag.`);return;}
+    if(cpuHasShiftOn(offer.doctor,req.date,req.shift)||inn2HasShiftOn(offer.doctor,req.date)){
+      showToast(`${offer.doctor} hat an diesem Tag bereits einen Dienst.`);return;}
+    if(cpuHasShiftOn(req.from,offer.date,offer.shift)||inn2HasShiftOn(req.from,offer.date)){
+      showToast(`${req.from} hat an diesem Tag bereits einen Dienst.`);return;}
     setCpuGenByM(o=>({...o,[key]:{
       ...cpuCur,
       [req.date]:{...reqDateCpu,[req.shift]:offer.doctor},
@@ -1359,6 +1618,79 @@ export default function App() {
         </div>
       )}
 
+      {/* All vacation for one doctor across the selected year */}
+      {urlaubDetailDoc&&(()=>{
+        const doc=urlaubDetailDoc, yr=adminUrlaubYear;
+        const inYear=(d)=>typeof d==="string"&&d.startsWith(String(yr));
+        const approved=(urlaubDays[doc]||[]).filter(inYear);
+        const pendReqs=activeRequests.filter(r=>r.doctor===doc&&r.status==="pending"&&(r.days||[]).some(inYear));
+        const used=urlaubUsed(doc,yr), pend=urlaubPending(doc,yr), rest=urlaubRemaining(doc,yr);
+        const ranges=groupRanges(approved);
+        const byMonth=Array.from({length:12},(_,m)=>
+          approved.filter(d=>Number(d.slice(5,7))===m+1).length);
+        const jumpTo=(iso)=>{const [y,m]=iso.split("-").map(Number);setAdminUrlaubYear(y);setAdminUrlaubMonth(m-1);setUrlaubDetailDoc(null);};
+        const Stat=({label,value,color})=>(
+          <div style={{flex:1,minWidth:70,background:"#faf5ff",border:"1px solid #ede9fe",borderRadius:8,padding:"8px 10px"}}>
+            <div style={{fontSize:10,color:"#8b5cf6",fontWeight:600,marginBottom:2}}>{label}</div>
+            <div style={{fontSize:18,fontWeight:700,color}}>{value}</div>
+          </div>
+        );
+        return(
+        <div style={{position:"fixed",inset:0,background:"rgba(0,0,0,.4)",zIndex:200,display:"flex",alignItems:"center",justifyContent:"center",padding:16}} onClick={()=>setUrlaubDetailDoc(null)}>
+          <div style={{background:"#fff",borderRadius:14,padding:24,width:"100%",maxWidth:520,maxHeight:"85vh",overflowY:"auto",boxShadow:"0 20px 60px rgba(0,0,0,.15)"}} onClick={e=>e.stopPropagation()}>
+            <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:14}}>
+              <div style={{fontSize:16,fontWeight:700,color:"#4c1d95",display:"flex",alignItems:"center",gap:7}}><Palmtree size={17}/>{doc} — {yr}</div>
+              <button style={{background:"none",border:"none",cursor:"pointer",color:"#9ca3af",display:"flex"}} onClick={()=>setUrlaubDetailDoc(null)}><X size={18}/></button>
+            </div>
+
+            <div style={{display:"flex",gap:8,marginBottom:16,flexWrap:"wrap"}}>
+              <Stat label="Anspruch" value={URLAUB_TOTAL} color="#6b7280"/>
+              <Stat label="Genommen" value={used} color="#166534"/>
+              <Stat label="Ausstehend" value={pend} color="#92400e"/>
+              <Stat label="Rest" value={rest} color={rest<=5?"#dc2626":rest<=10?"#d97706":"#6b21a8"}/>
+            </div>
+
+            <div style={{fontSize:11,fontWeight:700,color:"#6b21a8",marginBottom:5}}>Verteilung über das Jahr</div>
+            <div style={{display:"flex",gap:3,marginBottom:16}}>
+              {byMonth.map((n,m)=>(
+                <div key={m} onClick={()=>{setAdminUrlaubYear(yr);setAdminUrlaubMonth(m);setUrlaubDetailDoc(null);}}
+                  title={`${MONTH_NAMES[m]}: ${n} Tag(e)`}
+                  style={{flex:1,cursor:"pointer",textAlign:"center"}}>
+                  <div style={{height:34,display:"flex",alignItems:"flex-end",justifyContent:"center"}}>
+                    <div style={{width:"100%",height:Math.max(3,Math.round(n/Math.max(1,...byMonth)*34)),
+                      background:n?"#9333ea":"#f1f1f4",borderRadius:"3px 3px 0 0"}}/>
+                  </div>
+                  <div style={{fontSize:7,color:n?"#6b21a8":"#c4c4cc",fontWeight:n?700:400,marginTop:2}}>{MONTH_NAMES[m].slice(0,3)}</div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{fontSize:11,fontWeight:700,color:"#166534",marginBottom:5}}>Genehmigt ({approved.length} Tage)</div>
+            {ranges.length===0
+              ? <div style={{fontSize:12,color:"#9ca3af",marginBottom:14}}>Kein genehmigter Urlaub in {yr}.</div>
+              : <div style={{marginBottom:14}}>{ranges.map(([a,b])=>(
+                  <div key={a} onClick={()=>jumpTo(a)} title="Zu diesem Monat springen"
+                    style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,background:"#f0fdf4",border:"1px solid #bbf7d0",borderRadius:7,padding:"6px 10px",marginBottom:4,cursor:"pointer"}}>
+                    <span style={{fontSize:12,fontWeight:600,color:"#166534"}}>{a===b?fmtDate(a):`${fmtDate(a)} — ${fmtDate(b)}`}</span>
+                    <span style={{fontSize:11,color:"#15803d"}}>{daysBetween(a,b)} Tag(e)</span>
+                  </div>
+                ))}</div>}
+
+            {pendReqs.length>0&&(<>
+              <div style={{fontSize:11,fontWeight:700,color:"#92400e",marginBottom:5}}>Offene Anträge</div>
+              {pendReqs.map(r=>(
+                <div key={r.id} onClick={()=>jumpTo(r.from)} title="Zu diesem Monat springen"
+                  style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,background:"#fffbeb",border:"1px solid #fde68a",borderRadius:7,padding:"6px 10px",marginBottom:4,cursor:"pointer"}}>
+                  <span style={{fontSize:12,fontWeight:600,color:"#92400e"}}>{fmtDate(r.from)} — {fmtDate(r.to)}</span>
+                  <span style={{fontSize:11,color:"#b45309"}}>{(r.days||[]).length} Tag(e)</span>
+                </div>
+              ))}
+            </>)}
+          </div>
+        </div>
+        );
+      })()}
+
       {showConfetti&&(
         <div className="approve-bar"><CheckCircle2 size={20}/>Dienstplan freigegeben</div>
       )}
@@ -1420,8 +1752,10 @@ export default function App() {
 
       <div className="tbar">
         <button className={`tab ${view==="calendar"?"on":""}`} onClick={()=>setView("calendar")}><LayoutGrid size={14}/>Kalender</button>
-        {!isAdmin&&<button className={`tab ${view==="wishes"?"on":""}`} onClick={()=>setView("wishes")}><User size={14}/>Meine Wünsche & Urlaub</button>}
+        {!isAdmin&&<button className={`tab ${view==="wishes"?"on":""}`} onClick={()=>setView("wishes")}><User size={14}/>Meine Wünsche</button>}
+        {!isAdmin&&<button className={`tab ${view==="urlaub"?"on":""}`} onClick={()=>setView("urlaub")}><Palmtree size={14}/>Urlaub</button>}
         {isAdmin&&<button className={`tab ${view==="admin"?"on":""}`} onClick={()=>setView("admin")}><ShieldCheck size={14}/>Admin</button>}
+        {isAdmin&&<button className={`tab ${view==="urlaub"?"on":""}`} onClick={()=>setView("urlaub")} style={{position:"relative"}}><Palmtree size={14}/>Urlaub{(()=>{const c=new Set(activeRequests.filter(r=>r.status==="pending").map(r=>r.doctor)).size;return c>0?<span style={{position:"absolute",top:-4,right:-4,background:"#dc2626",color:"#fff",fontSize:9,fontWeight:700,borderRadius:"50%",minWidth:16,height:16,display:"flex",alignItems:"center",justifyContent:"center",padding:"0 4px",lineHeight:1,boxShadow:"0 1px 3px rgba(0,0,0,.2)"}}>{c}</span>:null;})()}</button>}
       </div>
 
       <div className="cnt">
@@ -1716,6 +2050,9 @@ export default function App() {
                     const myCpuHere=c.early===currentUser.name?"early":c.early2===currentUser.name?"early2":c.late===currentUser.name?"late":null;
                     const cpuSickHere=cpuSick.find(r=>r.status==="open"&&r.monthKey===key&&r.date===date);
                     const myCpuSick=cpuSickHere&&cpuSickHere.from===currentUser.name;
+                    // An open trade request flags that exact shift, so other
+                    // doctors spot it on the calendar without opening anything.
+                    const cpuTradeOn=(sh)=>cpuTrades.some(r=>r.status==="open"&&r.date===date&&r.shift===sh);
                     const isToday=date===todayStr;
                     let cls="cc";
                     if(sp)cls+=" wknd";
@@ -1734,9 +2071,9 @@ export default function App() {
                         <div className="cc-body">
                           {hol&&<div className="htag">{hol}</div>}
                           {cpuSickHere&&!myCpuSick&&<div style={{background:"#fef2f2",border:"1px solid #fecaca",borderRadius:4,padding:"2px 5px",fontSize:8,fontWeight:700,color:"#dc2626",marginBottom:2}}>{cpuSickHere.from}: Krank</div>}
-                          {c.early&&<div className="sp" style={{background:"#f0f4f8",color:"#334e68",border:"1px solid #c8d6e5"}}><Sun size={8} style={{opacity:.7,flexShrink:0}}/><span className="sn">{c.early}{cpuSickHere&&cpuSickHere.shift==="early"&&<span style={{marginLeft:3,fontSize:7,fontWeight:700,color:"#dc2626"}}>KRANK</span>}</span></div>}
-                          {c.early2&&<div className="sp" style={{background:"#e8eef4",color:"#334e68",border:"1px solid #c8d6e5"}}><Sun size={8} style={{opacity:.7,flexShrink:0}}/><span className="sn">{c.early2}{cpuSickHere&&cpuSickHere.shift==="early2"&&<span style={{marginLeft:3,fontSize:7,fontWeight:700,color:"#dc2626"}}>KRANK</span>}</span></div>}
-                          {!sp&&c.late&&<div className="sp" style={{background:"#dfe6ed",color:"#243b53",border:"1px solid #9fb3c8"}}><Moon size={8} style={{opacity:.7,flexShrink:0}}/><span className="sn">{c.late}{cpuSickHere&&cpuSickHere.shift==="late"&&<span style={{marginLeft:3,fontSize:7,fontWeight:700,color:"#dc2626"}}>KRANK</span>}</span></div>}
+                          {c.early&&(()=>{const tr=cpuTradeOn("early");return(<div className="sp" style={tr?{background:"#fff7ed",color:"#9a3412",border:"1.5px solid #fb923c"}:{background:"#f0f4f8",color:"#334e68",border:"1px solid #c8d6e5"}}><Sun size={8} style={{opacity:.7,flexShrink:0}}/><span className="sn">{c.early}{cpuSickHere&&cpuSickHere.shift==="early"&&<span style={{marginLeft:3,fontSize:7,fontWeight:700,color:"#dc2626"}}>KRANK</span>}{tr&&<span style={{marginLeft:3,fontSize:7,fontWeight:700,color:"#ea580c"}}>TAUSCH</span>}</span></div>);})()}
+                          {c.early2&&(()=>{const tr=cpuTradeOn("early2");return(<div className="sp" style={tr?{background:"#fff7ed",color:"#9a3412",border:"1.5px solid #fb923c"}:{background:"#e8eef4",color:"#334e68",border:"1px solid #c8d6e5"}}><Sun size={8} style={{opacity:.7,flexShrink:0}}/><span className="sn">{c.early2}{cpuSickHere&&cpuSickHere.shift==="early2"&&<span style={{marginLeft:3,fontSize:7,fontWeight:700,color:"#dc2626"}}>KRANK</span>}{tr&&<span style={{marginLeft:3,fontSize:7,fontWeight:700,color:"#ea580c"}}>TAUSCH</span>}</span></div>);})()}
+                          {!sp&&c.late&&(()=>{const tr=cpuTradeOn("late");return(<div className="sp" style={tr?{background:"#fff7ed",color:"#9a3412",border:"1.5px solid #fb923c"}:{background:"#dfe6ed",color:"#243b53",border:"1px solid #9fb3c8"}}><Moon size={8} style={{opacity:.7,flexShrink:0}}/><span className="sn">{c.late}{cpuSickHere&&cpuSickHere.shift==="late"&&<span style={{marginLeft:3,fontSize:7,fontWeight:700,color:"#dc2626"}}>KRANK</span>}{tr&&<span style={{marginLeft:3,fontSize:7,fontWeight:700,color:"#ea580c"}}>TAUSCH</span>}</span></div>);})()}
                         </div>
                         {myCpuHere&&!myCpuSick&&date>=todayStr&&!cpuTrades.some(r=>r.status==="open"&&r.date===date&&r.from===currentUser.name)&&(
                           <div style={{padding:"2px 9px 6px",marginTop:"auto"}}>
@@ -1883,13 +2220,20 @@ export default function App() {
                         {Array.from({length:nextMBlanks}).map((_,i)=><div key={`nwb${i}`}/>)}
                         {nextMDays.map(day=>{
                           const date=isoDate(nextY,nextM,day);
-                          const code=avail[currentUser.name]?.[date]||"";
+                          const uState=urlaubState(currentUser.name,date); // "approved" | "pending" | "selected" | ""
+                          const code=(avail[currentUser.name]?.[date]||"")||(uState?"U":"");
                           const info=CODES[code]||CODES[""];
                           const spec=isSpecial(nextY,nextM,day);
                           const codesForDay=spec?["TW","NW","U","kD"]:["DW","U","kD"];
+                          const uTint=uState==="approved"?{background:"#f3e8ff",border:"1.5px solid #c084fc"}
+                                     :uState==="pending"?{background:"#fef3c7",border:"1.5px solid #fde68a"}
+                                     :uState==="selected"?{background:"#dbeafe",border:"1.5px solid #93c5fd"}:null;
                           return(
-                            <div key={date} style={{background:code?info.bg:"#f4f5f7",border:"1.5px solid "+(code?info.border:"#eaecf0"),borderRadius:8,padding:"6px 3px",display:"flex",flexDirection:"column",alignItems:"center",gap:3,minHeight:72}}>
+                            <div key={date} style={{background:code?info.bg:"#f4f5f7",border:"1.5px solid "+(code?info.border:"#eaecf0"),borderRadius:8,padding:"6px 3px",display:"flex",flexDirection:"column",alignItems:"center",gap:3,minHeight:72,...(uTint||{})}}>
                               <div style={{fontSize:13,fontWeight:700,color:code?info.text:"#121826"}}>{day}</div>
+                              {uState&&<div style={{fontSize:7,fontWeight:700,letterSpacing:".04em",color:uState==="approved"?"#6b21a8":uState==="pending"?"#92400e":"#1e40af"}}>
+                                {uState==="approved"?"GENEHMIGT":uState==="pending"?"OFFEN":"AUSGEWÄHLT"}
+                              </div>}
                               <div style={{display:"flex",flexWrap:"wrap",gap:3,justifyContent:"center",marginTop:"auto"}}>
                                 {codesForDay.map(c=>{
                                   const ci=CODES[c];const active=code===c;
@@ -1926,13 +2270,20 @@ export default function App() {
                     {Array.from({length:blanks}).map((_,i)=><div key={`wb${i}`}/>)}
                     {days.map(day=>{
                       const date=isoDate(year,month,day);
-                      const code=avail[currentUser.name]?.[date]||"";
+                      const uState=urlaubState(currentUser.name,date);
+                      const code=(avail[currentUser.name]?.[date]||"")||(uState?"U":"");
                       const info=CODES[code]||CODES[""];
                       const spec=isSpecial(year,month,day);
                       const codesForDay=spec?["TW","NW","U","kD"]:["DW","U","kD"];
+                      const uTint=uState==="approved"?{background:"#f3e8ff",border:"1.5px solid #c084fc"}
+                                 :uState==="pending"?{background:"#fef3c7",border:"1.5px solid #fde68a"}
+                                 :uState==="selected"?{background:"#dbeafe",border:"1.5px solid #93c5fd"}:null;
                       return(
-                        <div key={date} style={{background:code?info.bg:"#f4f5f7",border:"1.5px solid "+(code?info.border:"#eaecf0"),borderRadius:8,padding:"6px 3px",display:"flex",flexDirection:"column",alignItems:"center",gap:3,minHeight:72}}>
+                        <div key={date} style={{background:code?info.bg:"#f4f5f7",border:"1.5px solid "+(code?info.border:"#eaecf0"),borderRadius:8,padding:"6px 3px",display:"flex",flexDirection:"column",alignItems:"center",gap:3,minHeight:72,...(uTint||{})}}>
                           <div style={{fontSize:13,fontWeight:700,color:code?info.text:"#121826"}}>{day}</div>
+                          {uState&&<div style={{fontSize:7,fontWeight:700,letterSpacing:".04em",color:uState==="approved"?"#6b21a8":uState==="pending"?"#92400e":"#1e40af"}}>
+                            {uState==="approved"?"GENEHMIGT":uState==="pending"?"OFFEN":"AUSGEWÄHLT"}
+                          </div>}
                           <div style={{display:"flex",flexWrap:"wrap",gap:3,justifyContent:"center",marginTop:"auto"}}>
                             {codesForDay.map(c=>{
                               const ci=CODES[c];const active=code===c;
@@ -1965,57 +2316,337 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* ── Urlaubstage Section (inside wishes) ── */}
-                <div className="sc" style={{marginTop:14}}>
-                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:4,flexWrap:"wrap",gap:8}}>
-                    <div className="stit" style={{color:"#6b21a8"}}><Palmtree size={14}/>Urlaubstage</div>
-                    <div style={{display:"flex",gap:7}}>
-                      <button className="btn bn" onClick={()=>showToast("Urlaubstage gespeichert ✓")}><Save size={13}/>Speichern</button>
-                      <button className="btn bpurple" onClick={exportUrlaub}><Download size={13}/>Urlaubskarte</button>
-                    </div>
-                  </div>
-                  <div className="ssub">Urlaubstage auswählen oder Zeitraum eingeben. Werden automatisch in den Dienstplan und in die Urlaubskarte übernommen.</div>
-
-                  <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12,flexWrap:"wrap",background:"#faf5ff",border:"1px solid #e9d5ff",borderRadius:8,padding:10}}>
-                    <label style={{fontSize:12,fontWeight:500,color:"#6b21a8"}}>Von</label>
-                    <input type="date" value={urlaubFrom} onChange={e=>setUrlaubFrom(e.target.value)} style={{padding:"5px 8px",border:"1px solid #e9d5ff",borderRadius:5,fontSize:12,fontFamily:"inherit",outline:"none",background:"#fff"}}/>
-                    <label style={{fontSize:12,fontWeight:500,color:"#6b21a8"}}>Bis</label>
-                    <input type="date" value={urlaubTo} onChange={e=>setUrlaubTo(e.target.value)} style={{padding:"5px 8px",border:"1px solid #e9d5ff",borderRadius:5,fontSize:12,fontFamily:"inherit",outline:"none",background:"#fff"}}/>
-                    <button className="btn bpurple bsm" onClick={applyUrlaubRange}>Eintragen</button>
-                  </div>
-
-                  <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:10,flexWrap:"wrap"}}>
-                    <button className="btn bg bsm" onClick={()=>{const n=new Date(urlaubPickYear,urlaubPickMonth-1,1);setUrlaubPickYear(n.getFullYear());setUrlaubPickMonth(n.getMonth());}}><ChevronLeft size={12}/></button>
-                    <span style={{fontSize:14,fontWeight:600,minWidth:130,textAlign:"center"}}>{monthLong(urlaubPickYear,urlaubPickMonth)}</span>
-                    <button className="btn bg bsm" onClick={()=>{const n=new Date(urlaubPickYear,urlaubPickMonth+1,1);setUrlaubPickYear(n.getFullYear());setUrlaubPickMonth(n.getMonth());}}><ChevronRight size={12}/></button>
-                  </div>
-
-                  <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2,marginBottom:4}}>
-                    {["Mo","Di","Mi","Do","Fr","Sa","So"].map(w=><div key={w} style={{textAlign:"center",fontSize:9,fontWeight:700,textTransform:"uppercase",letterSpacing:".06em",color:"#fff",padding:"4px 0",background:"#121826",borderRadius:3}}>{w}</div>)}
-                  </div>
-
-                  <div className="urlaub-day-grid">
-                    {Array.from({length:urlaubPickBlanks}).map((_,i)=><div key={`ub2${i}`} className="urlaub-day blank"/>)}
-                    {urlaubPickDays.map(day=>{
-                      const date=isoDate(urlaubPickYear,urlaubPickMonth,day);
-                      const isWk=isWknd(urlaubPickYear,urlaubPickMonth,day);
-                      const sel=myUrlaubDays.includes(date);
-                      return(
-                        <div key={date}
-                          className={`urlaub-day ${isWk?"uwknd":""} ${sel?"usel":""}`}
-                          onClick={()=>toggleUrlaubDay(date)}
-                          title={date}>
-                          {day}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
               </div>
             )}
           </div>
         )}
+
+        {/* ── Urlaub Tab ── */}
+        {view==="urlaub"&&currentUser&&(
+          <div>
+            {/* ── Doctor view ── */}
+            {!isAdmin&&(<div>
+            {/* Resturlaub balance card */}
+            {(()=>{
+              const yr=urlaubPickYear;
+              const used=urlaubUsed(currentUser.name,yr);
+              const pending=urlaubPending(currentUser.name,yr);
+              const remaining=urlaubRemaining(currentUser.name,yr);
+              const pct=Math.round((used/URLAUB_TOTAL)*100);
+              return(
+                <div style={{background:"linear-gradient(135deg,#f5f3ff 0%,#ede9fe 100%)",border:"1.5px solid #ddd6fe",borderRadius:12,padding:"16px 20px",marginBottom:16}}>
+                  <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:10,flexWrap:"wrap",gap:8}}>
+                    <div style={{fontSize:15,fontWeight:700,color:"#4c1d95",display:"flex",alignItems:"center",gap:6}}><Palmtree size={16}/>Resturlaub {yr}</div>
+                    <button className="btn bpurple bsm" onClick={exportUrlaub}><Download size={12}/>Urlaubskarte</button>
+                  </div>
+                  <div style={{display:"flex",gap:16,flexWrap:"wrap",marginBottom:10}}>
+                    <div style={{textAlign:"center"}}>
+                      <div style={{fontSize:28,fontWeight:800,color:"#6b21a8"}}>{remaining}</div>
+                      <div style={{fontSize:10,color:"#7c3aed",fontWeight:600}}>Verbleibend</div>
+                    </div>
+                    <div style={{textAlign:"center"}}>
+                      <div style={{fontSize:28,fontWeight:800,color:"#9333ea"}}>{used}</div>
+                      <div style={{fontSize:10,color:"#7c3aed",fontWeight:600}}>Genommen</div>
+                    </div>
+                    {pending>0&&<div style={{textAlign:"center"}}>
+                      <div style={{fontSize:28,fontWeight:800,color:"#d97706"}}>{pending}</div>
+                      <div style={{fontSize:10,color:"#b45309",fontWeight:600}}>Ausstehend</div>
+                    </div>}
+                    <div style={{textAlign:"center"}}>
+                      <div style={{fontSize:28,fontWeight:800,color:"#c4b5fd"}}>{URLAUB_TOTAL}</div>
+                      <div style={{fontSize:10,color:"#7c3aed",fontWeight:600}}>Gesamt</div>
+                    </div>
+                  </div>
+                  {/* Progress bar */}
+                  <div style={{background:"#e9d5ff",borderRadius:6,height:8,overflow:"hidden"}}>
+                    <div style={{width:pct+"%",height:"100%",background:"linear-gradient(90deg,#9333ea,#7c3aed)",borderRadius:6,transition:"width .3s"}}/>
+                  </div>
+                  <div style={{fontSize:10,color:"#7c3aed",marginTop:3,textAlign:"right"}}>{pct}% verbraucht</div>
+                </div>
+              );
+            })()}
+
+            {/* My requests with status */}
+            <div className="sc">
+              <div style={{fontSize:14,fontWeight:700,color:"#4c1d95",marginBottom:8}}>Meine Anträge</div>
+              {urlaubRequests.filter(r=>r.doctor===currentUser.name).length===0&&(
+                <div style={{fontSize:12,color:"#9ca3af",padding:"12px 0"}}>Noch keine Urlaubsanträge gestellt.</div>
+              )}
+              {urlaubRequests.filter(r=>r.doctor===currentUser.name).slice().reverse().map(r=>{
+                const statusConf={
+                  pending:{bg:"#fef3c7",color:"#92400e",border:"#fde68a",label:"Ausstehend",icon:"⏳"},
+                  approved:{bg:"#dcfce7",color:"#166534",border:"#86efac",label:"Genehmigt",icon:"✓"},
+                  rejected:{bg:"#fef2f2",color:"#991b1b",border:"#fecaca",label:"Abgelehnt",icon:"✗"}
+                }[r.status];
+                return(
+                  <div key={r.id} style={{background:statusConf.bg,border:"1.5px solid "+statusConf.border,borderRadius:10,padding:"10px 14px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
+                    <div>
+                      <div style={{fontSize:13,fontWeight:600,color:statusConf.color}}>{fmtDate(r.from)} — {fmtDate(r.to)}</div>
+                      <div style={{fontSize:11,color:statusConf.color,opacity:.8}}>{(r.days||[]).length} Tage</div>
+                    </div>
+                    <span style={{fontSize:12,fontWeight:700,color:statusConf.color,display:"flex",alignItems:"center",gap:4}}>
+                      {statusConf.icon} {statusConf.label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Calendar picker */}
+            <div className="sc">
+              <div style={{fontSize:14,fontWeight:700,color:"#4c1d95",marginBottom:8}}>Urlaub beantragen</div>
+              <div style={{display:"flex",alignItems:"center",gap:8,marginBottom:12,flexWrap:"wrap",background:"#faf5ff",border:"1px solid #e9d5ff",borderRadius:8,padding:10}}>
+                <label style={{fontSize:12,fontWeight:500,color:"#6b21a8"}}>Von</label>
+                <input type="date" value={urlaubFrom} onChange={e=>setUrlaubFrom(e.target.value)} style={{padding:"5px 8px",border:"1px solid #e9d5ff",borderRadius:5,fontSize:12,fontFamily:"inherit",outline:"none",background:"#fff"}}/>
+                <label style={{fontSize:12,fontWeight:500,color:"#6b21a8"}}>Bis</label>
+                <input type="date" value={urlaubTo} onChange={e=>setUrlaubTo(e.target.value)} style={{padding:"5px 8px",border:"1px solid #e9d5ff",borderRadius:5,fontSize:12,fontFamily:"inherit",outline:"none",background:"#fff"}}/>
+                <button onClick={addRangeToSelection} style={{padding:"6px 16px",borderRadius:7,fontSize:12,fontWeight:600,cursor:"pointer",border:"none",background:"#7c3aed",color:"#fff",fontFamily:"inherit"}}>Zeitraum übernehmen</button>
+                <span style={{fontSize:11,color:"#9333ea"}}>oder Tage unten anklicken</span>
+              </div>
+              <div style={{display:"flex",alignItems:"center",gap:10,marginBottom:10,flexWrap:"wrap"}}>
+                <button className="btn bg bsm" onClick={()=>{const n=new Date(urlaubPickYear,urlaubPickMonth-1,1);setUrlaubPickYear(n.getFullYear());setUrlaubPickMonth(n.getMonth());}}><ChevronLeft size={12}/></button>
+                <span style={{fontSize:14,fontWeight:600,minWidth:130,textAlign:"center"}}>{monthLong(urlaubPickYear,urlaubPickMonth)}</span>
+                <button className="btn bg bsm" onClick={()=>{const n=new Date(urlaubPickYear,urlaubPickMonth+1,1);setUrlaubPickYear(n.getFullYear());setUrlaubPickMonth(n.getMonth());}}><ChevronRight size={12}/></button>
+              </div>
+              <div style={{display:"grid",gridTemplateColumns:"repeat(7,1fr)",gap:2,marginBottom:4}}>
+                {["Mo","Di","Mi","Do","Fr","Sa","So"].map(w=><div key={w} style={{textAlign:"center",fontSize:9,fontWeight:700,textTransform:"uppercase",letterSpacing:".06em",color:"#fff",padding:"4px 0",background:"#121826",borderRadius:3}}>{w}</div>)}
+              </div>
+              <div className="urlaub-day-grid">
+                {Array.from({length:urlaubPickBlanks}).map((_,i)=><div key={`ub2${i}`} className="urlaub-day blank"/>)}
+                {urlaubPickDays.map(day=>{
+                  const date=isoDate(urlaubPickYear,urlaubPickMonth,day);
+                  const isWk=isWknd(urlaubPickYear,urlaubPickMonth,day);
+                  const sel=myUrlaubDays.includes(date);
+                  const st=urlaubState(currentUser.name,date);
+                  const isPend=st==="pending";
+                  const isPicked=st==="selected";
+                  const past=isPastDay(date)&&!sel&&!isPend&&!isPicked;
+                  const cellStyle=isPicked
+                    ?{background:"#2563eb",border:"1.5px solid #1d4ed8",color:"#fff",fontWeight:700}
+                    :(isPend&&!sel?{background:"#fef3c7",border:"1.5px solid #fde68a",color:"#92400e",fontWeight:700}
+                    :(past?{opacity:.35,cursor:"not-allowed"}:{}));
+                  return(
+                    <div key={date}
+                      className={`urlaub-day ${isWk?"uwknd":""} ${sel?"usel":""}`}
+                      style={cellStyle}
+                      onClick={()=>toggleUrlaubDay(date)}
+                      title={sel?"Genehmigt":isPend?"Ausstehend":isPicked?"Ausgewählt — unten beantragen":"Klicken zum Auswählen"}>
+                      {day}
+                    </div>
+                  );
+                })}
+              </div>
+              {urlaubSel.length>0&&(
+                <div style={{marginTop:10,display:"flex",gap:8,alignItems:"center",flexWrap:"wrap",background:"#eff6ff",border:"1px solid #bfdbfe",borderRadius:8,padding:"10px 12px"}}>
+                  <span style={{fontSize:12,color:"#1e40af",fontWeight:600}}>{urlaubSel.length} Tag(e) ausgewählt</span>
+                  <button className="btn bn bsm" style={{marginLeft:"auto"}} onClick={submitUrlaubSelection}>Jetzt beantragen</button>
+                  <button className="btn bg bsm" onClick={()=>setUrlaubSel([])}>Auswahl löschen</button>
+                </div>
+              )}
+              <div style={{display:"flex",gap:12,fontSize:10,marginTop:6,flexWrap:"wrap"}}>
+                <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:10,height:10,borderRadius:2,background:"#2563eb",display:"inline-block"}}/> <span style={{color:"#1e40af"}}>Ausgewählt</span></span>
+                <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:10,height:10,borderRadius:2,background:"#9333ea",display:"inline-block"}}/> <span style={{color:"#6b21a8"}}>Genehmigt</span></span>
+                <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:10,height:10,borderRadius:2,background:"#fef3c7",border:"1px solid #fde68a",display:"inline-block"}}/> <span style={{color:"#92400e"}}>Ausstehend</span></span>
+                <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:10,height:10,borderRadius:2,background:"#f0f4f8",border:"1px solid #c8d6e5",display:"inline-block"}}/> <span style={{color:"#9ca3af"}}>Frei</span></span>
+              </div>
+            </div>
+            </div>)}
+
+            {/* ── Admin Urlaub view ── */}
+            {isAdmin&&(<div>
+            <div className="sc">
+              <div style={{fontSize:16,fontWeight:700,color:"#6b21a8",display:"flex",alignItems:"center",gap:8,letterSpacing:"-.01em",marginBottom:8}}>
+                <Palmtree size={16}/>Urlaubsplanung
+              </div>
+
+              {/* Pending requests — always rendered, so an empty list is visible
+                  instead of the whole box silently disappearing. */}
+              {(()=>{
+                const pend=activeRequests.filter(r=>r.status==="pending");
+                return(
+                <div style={{background:pend.length?"#fffbeb":"#f8fafc",border:pend.length?"1.5px solid #fde68a":"1.5px dashed #cbd5e1",borderRadius:10,padding:"10px 14px",marginBottom:12}}>
+                  <div style={{fontSize:12,fontWeight:700,color:pend.length?"#92400e":"#475569",marginBottom:6,display:"flex",alignItems:"center",gap:8}}>
+                    Offene Urlaubsanträge{pend.length>0?` (${pend.length})`:""}
+
+                  </div>
+                  {pend.length===0&&(
+                    <div style={{fontSize:11,color:"#64748b",lineHeight:1.7}}>
+                      Keine offenen Anträge.
+                    </div>
+                  )}
+                  {pend.map(r=>{
+                    const rDays=Array.isArray(r.days)?r.days:[];
+                    const rest=urlaubRemaining(r.doctor,new Date(r.from+"T00:00:00").getFullYear());
+                    return(
+                    <div key={r.id} style={{display:"flex",alignItems:"center",gap:8,marginBottom:8,fontSize:12,background:"#fff",border:"1px solid #fde68a",borderRadius:8,padding:"8px 12px",flexWrap:"wrap"}}>
+                      <span style={{fontWeight:700,color:"#78350f",minWidth:90}}>{r.doctor}</span>
+                      <span style={{color:"#92400e"}}>{fmtDate(r.from)} — {fmtDate(r.to)}</span>
+                      <span style={{color:"#b45309",fontSize:11}}>({rDays.length} Tage)</span>
+                      <span style={{fontSize:10,color:rest<rDays.length?"#dc2626":"#6b21a8",fontWeight:600}}>Rest: {rest}</span>
+                      <div style={{display:"flex",gap:4,marginLeft:"auto"}}>
+                        <button onClick={()=>approveUrlaub(r.id)} style={{background:"#dcfce7",border:"1px solid #86efac",borderRadius:6,padding:"4px 12px",fontSize:11,fontWeight:600,color:"#166534",cursor:"pointer",fontFamily:"inherit",transition:"background .1s"}} onMouseEnter={e=>e.currentTarget.style.background="#bbf7d0"} onMouseLeave={e=>e.currentTarget.style.background="#dcfce7"}>✓ Genehmigen</button>
+                        <button onClick={()=>rejectUrlaub(r.id)} style={{background:"#fef2f2",border:"1px solid #fecaca",borderRadius:6,padding:"4px 12px",fontSize:11,fontWeight:600,color:"#991b1b",cursor:"pointer",fontFamily:"inherit",transition:"background .1s"}} onMouseEnter={e=>e.currentTarget.style.background="#fecaca"} onMouseLeave={e=>e.currentTarget.style.background="#fef2f2"}>✗ Ablehnen</button>
+                      </div>
+                    </div>
+                  );})}
+                </div>
+                );
+              })()}
+
+              {/* Month picker, directly above the calendar it controls */}
+              <div style={{display:"flex",alignItems:"center",gap:4,margin:"4px 0 12px",flexWrap:"wrap"}}>
+  <button className="btn bg bsm" title="Voriger Monat" onClick={()=>{if(adminUrlaubMonth===0){setAdminUrlaubMonth(11);setAdminUrlaubYear(y=>y-1);}else setAdminUrlaubMonth(m=>m-1);}}><ChevronLeft size={12}/></button>
+  <select value={adminUrlaubMonth} onChange={e=>setAdminUrlaubMonth(Number(e.target.value))}
+  style={{padding:"5px 8px",border:"1px solid #e9d5ff",borderRadius:6,fontSize:12,fontFamily:"inherit",background:"#fff",cursor:"pointer",fontWeight:600,color:"#4c1d95"}}>
+  {MONTH_NAMES.map((nm,i)=><option key={nm} value={i}>{nm}</option>)}
+  </select>
+  <select value={adminUrlaubYear} onChange={e=>setAdminUrlaubYear(Number(e.target.value))}
+  style={{padding:"5px 8px",border:"1px solid #e9d5ff",borderRadius:6,fontSize:12,fontFamily:"inherit",background:"#fff",cursor:"pointer",fontWeight:600,color:"#4c1d95"}}>
+  {yearChoices.map(y=><option key={y} value={y}>{y}</option>)}
+  </select>
+  <button className="btn bg bsm" title="Nächster Monat" onClick={()=>{if(adminUrlaubMonth===11){setAdminUrlaubMonth(0);setAdminUrlaubYear(y=>y+1);}else setAdminUrlaubMonth(m=>m+1);}}><ChevronRight size={12}/></button>
+  <button className="btn bg bsm" onClick={()=>{setAdminUrlaubYear(today.getFullYear());setAdminUrlaubMonth(today.getMonth());}}>Heute</button>
+              </div>
+
+              {/* Single month grid */}
+              {(()=>{
+                const mo=adminUrlaubMonth;const yr=adminUrlaubYear;
+                const mDays=daysInMonth(yr,mo);
+                const allDocs=doctors;
+                // How many doctors are away on each day of this month
+                const perDay=Array.from({length:mDays},(_,i)=>{
+                  const date=isoDate(yr,mo,i+1);
+                  return allDocs.filter(doc=>(urlaubDays[doc]||[]).includes(date)).length;
+                });
+                const heavy=perDay.map((n,i)=>({day:i+1,n})).filter(x=>x.n>=URLAUB_MAX_PARALLEL);
+                return(
+                  <div style={{overflowX:"auto"}}>
+                    {heavy.length>0&&(
+                      <div style={{background:"#fef2f2",border:"1.5px solid #fecaca",borderRadius:10,padding:"10px 14px",marginBottom:10}}>
+                        <div style={{fontSize:12,fontWeight:700,color:"#991b1b",marginBottom:4}}>
+                          ⚠ Engpass: an {heavy.length} Tag(en) sind {URLAUB_MAX_PARALLEL} oder mehr Ärzte im Urlaub
+                        </div>
+                        <div style={{fontSize:11,color:"#b91c1c",lineHeight:1.7}}>
+                          {heavy.map(x=>`${String(x.day).padStart(2,"0")}.${String(mo+1).padStart(2,"0")}. (${x.n})`).join(" · ")}
+                        </div>
+                      </div>
+                    )}
+                    <table style={{borderCollapse:"collapse",fontSize:9,whiteSpace:"nowrap",width:"100%"}}>
+                      <thead>
+                        <tr>
+                          <th style={{padding:"3px 6px",textAlign:"left",fontWeight:600,color:"#243b53",borderBottom:"1.5px solid #e9d5ff",position:"sticky",left:0,background:"#fff",zIndex:1,minWidth:85}}>Arzt</th>
+                          {Array.from({length:mDays},(_,i)=>i+1).map(d=>{
+                            const sp=isSpecial(yr,mo,d);
+                            const over=perDay[d-1]>=URLAUB_MAX_PARALLEL;
+                            return <th key={d} title={over?`${perDay[d-1]} Ärzte im Urlaub`:undefined} style={{padding:"2px 1px",textAlign:"center",fontWeight:(sp||over)?700:400,color:over?"#991b1b":(sp?"#6b21a8":"#9ca3af"),borderBottom:"1.5px solid #e9d5ff",background:over?"#fee2e2":(sp?"#faf5ff":"#fff"),minWidth:18,fontSize:8}}><div style={{fontSize:7,color:"#b0b0b0"}}>{wdShort(yr,mo,d)}</div>{d}</th>;
+                          })}
+                          <th title="Urlaubstage in diesem Monat" style={{padding:"3px 4px",textAlign:"center",fontWeight:700,color:"#6b21a8",borderBottom:"1.5px solid #e9d5ff",minWidth:26,borderLeft:"2px solid #e9d5ff"}}>∑</th>
+                          <th title="Anspruch pro Jahr" style={{padding:"3px 4px",textAlign:"center",fontWeight:600,color:"#9ca3af",borderBottom:"1.5px solid #e9d5ff",minWidth:26}}>Ans</th>
+                          <th title="Genommen (Jahr)" style={{padding:"3px 4px",textAlign:"center",fontWeight:600,color:"#166534",borderBottom:"1.5px solid #e9d5ff",minWidth:26}}>Gen</th>
+                          <th title="Ausstehend (Jahr)" style={{padding:"3px 4px",textAlign:"center",fontWeight:600,color:"#92400e",borderBottom:"1.5px solid #e9d5ff",minWidth:26}}>Off</th>
+                          <th title="Resturlaub (Jahr)" style={{padding:"3px 4px",textAlign:"center",fontWeight:700,color:"#6b21a8",borderBottom:"1.5px solid #e9d5ff",minWidth:30}}>Rest</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {allDocs.map(doc=>{
+                          let count=0;
+                          return(
+                            <tr key={doc}>
+                              <td onClick={()=>setUrlaubDetailDoc(doc)}
+                                title={`Alle Urlaube von ${doc} im Jahr ${adminUrlaubYear} anzeigen`}
+                                style={{padding:"2px 6px",fontWeight:500,borderBottom:"1px solid #f5f0ff",position:"sticky",left:0,background:"#fff",zIndex:1,fontSize:10,cursor:"pointer",color:"#4c1d95",textDecoration:"underline",textDecorationColor:"#ddd6fe",textUnderlineOffset:2}}>{doc}</td>
+                              {Array.from({length:mDays},(_,i)=>i+1).map(d=>{
+                                const date=isoDate(yr,mo,d);
+                                const isU=(urlaubDays[doc]||[]).includes(date);
+                                const isPending=urlaubRequests.some(r=>r.status==="pending"&&r.doctor===doc&&Array.isArray(r.days)&&r.days.includes(date));
+                                if(isU)count++;
+                                const sp=isSpecial(yr,mo,d);
+                                return(
+                                  <td key={d}
+                                    onClick={()=>{if(isU){adminRemoveUrlaubDay(doc,date);}else{
+                                      setUrlaubDays(prev=>({...prev,[doc]:[...(prev[doc]||[]),date]}));
+                                      setAvail(prev=>({...prev,[doc]:{...(prev[doc]||{}),[date]:"U"}}));
+                                    }}}
+                                    style={{
+                                      padding:"2px 0",textAlign:"center",cursor:"pointer",
+                                      background:isU?"#9333ea":isPending?"#fde68a":sp?"#faf5ff":"#fff",
+                                      color:isU?"#fff":isPending?"#78350f":"transparent",
+                                      fontWeight:700,fontSize:7,
+                                      border:"1px solid "+(isU?"#7c3aed":isPending?"#f59e0b":"#f0ecf9"),
+                                      transition:"all .1s"
+                                    }}
+                                    title={isU?doc+" — Urlaub (klicken zum Entfernen)":isPending?doc+" — Antrag offen":"Klicken für Urlaub"}
+                                  >{isU?"U":isPending?"?":""}</td>
+                                );
+                              })}
+                              <td style={{padding:"2px 4px",textAlign:"center",fontWeight:700,color:count?"#6b21a8":"#d4d4d8",fontSize:10,borderBottom:"1px solid #f5f0ff",borderLeft:"2px solid #e9d5ff"}}>{count||"–"}</td>
+                              {(()=>{const yrS=adminUrlaubYear,used=urlaubUsed(doc,yrS),pendY=urlaubPending(doc,yrS),rest=urlaubRemaining(doc,yrS);return(<>
+                                <td style={{padding:"2px 4px",textAlign:"center",color:"#9ca3af",fontSize:10,borderBottom:"1px solid #f5f0ff"}}>{URLAUB_TOTAL}</td>
+                                <td style={{padding:"2px 4px",textAlign:"center",fontWeight:600,color:used?"#166534":"#d4d4d8",fontSize:10,borderBottom:"1px solid #f5f0ff"}}>{used||"–"}</td>
+                                <td style={{padding:"2px 4px",textAlign:"center",fontWeight:600,color:pendY?"#92400e":"#d4d4d8",fontSize:10,borderBottom:"1px solid #f5f0ff"}}>{pendY||"–"}</td>
+                                <td style={{padding:"2px 4px",textAlign:"center",fontWeight:700,fontSize:10,borderBottom:"1px solid #f5f0ff",color:rest<=5?"#dc2626":rest<=10?"#d97706":"#6b21a8"}}>{rest}</td>
+                              </>);})()}
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                      <tfoot>
+                        <tr>
+                          <td style={{padding:"3px 6px",fontWeight:700,fontSize:9,color:"#4c1d95",borderTop:"1.5px solid #e9d5ff",position:"sticky",left:0,background:"#fff",zIndex:1}}>Im Urlaub</td>
+                          {perDay.map((n,i)=>{
+                            const ls=urlaubLoadStyle(n);
+                            return(
+                              <td key={i} title={`${n} Ärzte im Urlaub am ${String(i+1).padStart(2,"0")}.${String(mo+1).padStart(2,"0")}.`}
+                                style={{textAlign:"center",fontSize:9,fontWeight:n>=4?700:500,padding:"3px 1px",borderTop:"1.5px solid #e9d5ff",...ls}}>
+                                {n||"·"}
+                              </td>
+                            );
+                          })}
+                          <td style={{borderTop:"1.5px solid #e9d5ff",borderLeft:"2px solid #e9d5ff"}}/>
+                          <td style={{borderTop:"1.5px solid #e9d5ff"}}/>
+                          <td style={{borderTop:"1.5px solid #e9d5ff"}}/>
+                          <td style={{borderTop:"1.5px solid #e9d5ff"}}/>
+                          <td style={{borderTop:"1.5px solid #e9d5ff"}}/>
+                        </tr>
+                      </tfoot>
+                    </table>
+                  </div>
+                );
+              })()}
+
+              {/* Legend */}
+              <div style={{display:"flex",gap:12,fontSize:10,color:"#6b21a8",marginTop:4,flexWrap:"wrap"}}>
+                <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:12,height:12,borderRadius:2,background:"#9333ea",display:"inline-block"}}/> Genehmigt</span>
+                <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:12,height:12,borderRadius:2,background:"#fde68a",border:"1px solid #f59e0b",display:"inline-block"}}/> Antrag offen</span>
+                <span style={{fontSize:10,color:"#9ca3af"}}>Klicken zum Hinzufügen/Entfernen</span>
+                <span style={{display:"flex",alignItems:"center",gap:3,marginLeft:8}}>
+                  <span style={{fontSize:10,color:"#6b7280"}}>Auslastung:</span>
+                  {[1,2,3,4,5].map(n=>{const ls=urlaubLoadStyle(n);return(
+                    <span key={n} style={{...ls,border:"1px solid #e5e7eb",borderRadius:3,fontSize:9,fontWeight:700,width:16,height:16,display:"inline-flex",alignItems:"center",justifyContent:"center"}}>{n===5?"5+":n}</span>
+                  );})}
+                </span>
+              </div>
+
+              {/* Approved/Rejected history */}
+              {activeRequests.filter(r=>r.status!=="pending").length>0&&(
+                <div style={{marginTop:12}}>
+                  <div style={{fontSize:11,fontWeight:600,color:"#6b21a8",marginBottom:4}}>Verlauf</div>
+                  {activeRequests.filter(r=>r.status!=="pending").slice(-10).reverse().map(r=>(
+                    <div key={r.id} style={{fontSize:11,color:r.status==="approved"?"#166534":"#991b1b",marginBottom:2,display:"flex",gap:6}}>
+                      <span style={{fontWeight:600}}>{r.doctor}</span>
+                      <span>{fmtDate(r.from)}–{fmtDate(r.to)}</span>
+                      <span style={{fontWeight:600}}>{r.status==="approved"?"✓ Genehmigt":"✗ Abgelehnt"}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            </div>)}
+
+          </div>
+        )}
+
+        {/* ── end Urlaub Tab ── */}
 
         {/* ── Admin ── */}
         {view==="admin"&&isAdmin&&(
@@ -2066,7 +2697,7 @@ export default function App() {
                   const a=assignments[date]||emptyA();
                   const holiday=holidays[date];
                   const special=isSpecial(year,month,day);
-                  const sat=isSat(year,month,day),sun=isSun(year,month,day);
+                  const sun=isSun(year,month,day);
                   const cellConflict=conflictInfo.some(c=>(c.dates||[c.date]).includes(date));
                   return(
                     <div key={date} className={`acc ${moveFrom===date?"sel":""}`} style={cellConflict?{borderColor:"#ef4444",boxShadow:"0 0 0 1.5px #ef4444",background:"#fef2f2"}:{}}>
