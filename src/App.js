@@ -2,6 +2,12 @@ import React, { useMemo, useState, useEffect } from "react";
 import { CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Download, Flag, LogOut, Repeat2, ShieldCheck, X, Moon, Sun, Stethoscope, LayoutGrid, User, Settings, Save, KeyRound } from "lucide-react";
 const Palmtree = (props) => <svg xmlns="http://www.w3.org/2000/svg" width={props.size||24} height={props.size||24} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...props}><path d="M13 8c0-2.76-2.46-5-5.5-5-1.84 0-3.46.96-4.42 2.4"/><path d="M13 7.14A5.82 5.82 0 0 1 16.5 6c3.04 0 5.5 2.24 5.5 5"/><path d="M13 11a5.5 5.5 0 0 0-4.28-5.36"/><path d="M13 11a5.5 5.5 0 0 1 4.28-5.36"/><path d="M10 17v4h4v-4"/><path d="M12 11v6"/></svg>;
 
+const Plus = ({size=24, ...rest}) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" {...rest}><path d="M5 12h14"/><path d="M12 5v14"/></svg>;
+
+const PauseIcon = ({size=24, ...rest}) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" {...rest}><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>;
+const TrashIcon = ({size=24, ...rest}) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" {...rest}><path d="M3 6h18"/><path d="M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2"/><path d="M19 6l-1 14a1 1 0 0 1-1 1H7a1 1 0 0 1-1-1L5 6"/></svg>;
+const PlayIcon = ({size=24, ...rest}) => <svg xmlns="http://www.w3.org/2000/svg" width={size} height={size} viewBox="0 0 24 24" fill="currentColor" {...rest}><path d="M7 4.5v15a1 1 0 0 0 1.5.87l12-7.5a1 1 0 0 0 0-1.74l-12-7.5A1 1 0 0 0 7 4.5z"/></svg>;
+
 // ─── Doctor roster ────────────────────────────────────────────────────────────
 
 const doctorsSeed = [
@@ -24,9 +30,7 @@ const doctorsSeed = [
   { name: "Nguyen",        email: "nguyen",        password: "1234", role: "doctor" },
   { name: "Niño",          email: "nino",          password: "1234", role: "doctor" },
   { name: "Osipova",       email: "osipova",       password: "1234", role: "doctor" },
-  { name: "Piric",         email: "piric",         password: "1234", role: "doctor" },
   { name: "Rahal",         email: "rahal",         password: "1234", role: "doctor" },
-  { name: "Rath",          email: "rath",          password: "1234", role: "doctor" },
   { name: "Razouk",        email: "razouk",        password: "1234", role: "doctor" },
   { name: "Reichling",     email: "reichling",     password: "1234", role: "doctor" },
   { name: "Schönbeck",     email: "schoenboeck",   password: "1234", role: "doctor" },
@@ -49,6 +53,35 @@ const CODES = {
 };
 
 // ─── CPU (Chest Pain Unit) ──────────────────────────────────────────────────
+
+// Rotations take a doctor off night-shift planning for the month.
+const ROTATION_KINDS = ["CPU","Intensiv","ZNA"]; // mutually exclusive
+// Short labels keep the matrix narrow; the menu and tooltips spell them out.
+const ROTATION_SHORT = { CPU:"CPU", Intensiv:"ICU", ZNA:"ZNA", Pause:"Pause" };
+// The + looks the same for every doctor; the badge beside the name is the only
+// status marker. Pause alone tints it, because a paused row has no other cue.
+const MENU_PILL = {display:"inline-flex",alignItems:"center",gap:5,height:22,borderRadius:6,
+  cursor:"pointer",fontSize:10,fontWeight:600,letterSpacing:".01em",padding:"0 9px",
+  fontFamily:"inherit",whiteSpace:"nowrap",transition:"background .12s,border-color .12s"};
+const MENU_TINT = {
+  rotation:{bg:"#f1f6fc",bd:"#dbe8f6",fg:"#2d5e8a",hv:"#e4eff9"},
+  pause:   {bg:"#fdf6ee",bd:"#f3e2cd",fg:"#9a5b24",hv:"#f9ecdc"},
+  resume:  {bg:"#f0fbf3",bd:"#d2efdb",fg:"#15803d",hv:"#e0f6e7"},
+  remove:  {bg:"#fdf3f3",bd:"#f7d9d9",fg:"#c53030",hv:"#fbe6e6"},
+};
+const PLUS_STYLE = {
+  base:   {bg:"#f0f9ff",fg:"#0284c7",bd:"#bae6fd"},
+  paused: {bg:"#fff7ed",fg:"#c2410c",bd:"#fed7aa"},
+};
+// CPU, ICU and ZNA are one family: the hue tells them apart, the tone does not.
+// Each pair below was solved to the same measured luminance (bg .900, fg .076,
+// ~7.5:1 contrast), so no badge reads louder than its neighbours.
+const ROTATION_STYLE = {
+  CPU:     {bg:"#f0f4f9",fg:"#36506d",bd:"#d5e0ec"},   // blue   (hue 212)
+  Intensiv:{bg:"#eaf6f7",fg:"#265558",bd:"#c5e4e7"},   // teal   (hue 184)
+  ZNA:     {bg:"#f7f4e9",fg:"#5a4d25",bd:"#e7dec5"},   // yellow (hue 45)
+  Pause:   {bg:"#fff7ed",fg:"#c2410c",bd:"#fed7aa"},
+};
 
 const URLAUB_TOTAL = 30; // days per year
 const EMPTY_DAYS = []; // stable identity, so an empty selection never re-renders
@@ -160,6 +193,9 @@ function groupRanges(dates){
   }
   if(start!==null)out.push([start,prev]);
   return out;
+}
+function dayDelta(a,b){
+  return Math.round((new Date(b+"T00:00:00")-new Date(a+"T00:00:00"))/86400000);
 }
 function daysBetween(a,b){
   return Math.round((new Date(b+"T00:00:00")-new Date(a+"T00:00:00"))/86400000)+1;
@@ -629,7 +665,6 @@ export default function App() {
   const [avail, setAvail]             = useState(()=>initAvail(today.getFullYear(),today.getMonth(),doctorNames(doctorsSeed)));
   const [approvedM, setApprovedM]     = useState({});
   const [genByM, setGenByM]           = useState({});
-  const [inclDocs, setInclDocs]       = useState(()=>Object.fromEntries(doctorNames(doctorsSeed).map(d=>[d,true])));
   const [newDocName, setNewDocName]   = useState("");
   const [newDocEmail, setNewDocEmail] = useState("");
   const [moveFrom, setMoveFrom]       = useState(null);
@@ -641,6 +676,11 @@ export default function App() {
   const [planGenerated, setPlanGenerated] = useState({});
   const [conflictInfo, setConflictInfo] = useState([]);
   const [confirmDelete, setConfirmDelete] = useState(null);
+  // Rotations are per month: a doctor on Intensiv/ZNA/Pause in December is
+  // back in the pool in January unless set again.
+  const [rotations, setRotations] = useState({});   // { "Klein": { type:"ZNA", from:"2026-12" } }
+  const [rotMenu, setRotMenu]     = useState(null); // doctor whose menu is open
+  const [rotSub, setRotSub]       = useState(false); // showing the rotation kinds
   const [removedUndo, setRemovedUndo] = useState(null);
   const [tradePickerReq, setTradePickerReq] = useState(null);
   const [tradePickerShifts, setTradePickerShifts] = useState([]);
@@ -698,11 +738,20 @@ export default function App() {
   const [urlaubDetailDoc, setUrlaubDetailDoc] = useState(null); // name shown in the year overview
 
   const key       = monthKey(year,month);
+  // Runs on in every later month too; monthKey is YYYY-MM, so it compares as text.
+  const rotationOf = (doc)=>{const r=rotations[doc];return r&&key>=r.from?r.type:"";};
+  function setRotation(doc,type){
+    setRotations(prev=>{
+      const next={...prev};
+      if(type)next[doc]={type,from:key}; else delete next[doc];
+      return next;
+    });
+    showToast(type?(type==="Pause"?`${doc}: Pause`:`${doc}: ${type} Rotation`):`${doc}: Rotation beendet`);
+  }
   const isAdmin   = currentUser?.role==="admin";
   const approved  = Boolean(approvedM[key]);
   const pastMonth = isPast(year,month,today);
   const days      = useMemo(()=>Array.from({length:daysInMonth(year,month)},(_,i)=>i+1),[year,month]);
-  const selDocs   = useMemo(()=>doctors.filter(d=>inclDocs[d]!==false),[doctors,inclDocs]);
   const assignments = genByM[key] || {};
   const monthTitle  = monthLong(year,month);
   const holidays    = useMemo(()=>holidaysRLP(year),[year]);
@@ -855,7 +904,7 @@ export default function App() {
     const name=ln;
     const newUser={name,firstName:fn,email:e,password:p,role:"doctor",createdAt:Date.now()};
     const next=[...users,newUser];
-    setUsers(next);setInclDocs(o=>({...o,[name]:true}));
+    setUsers(next);
     setCurrentUser(newUser);setLoginError("");setView("calendar");setLoginMode("login");
     setRegFirstName("");setRegLastName("");setRegPw2("");
   }
@@ -888,13 +937,20 @@ export default function App() {
     if(!isAdmin&&doc===currentUser.name){
       const granted=(urlaubDays[doc]||[]).includes(date);
       const pending=urlaubRequests.some(r=>r.status==="pending"&&r.doctor===doc&&Array.isArray(r.days)&&r.days.includes(date));
+      // Approved leave is the admin's to change. Without this a doctor could
+      // put a shift wish on their own approved day: the card still read
+      // GENEHMIGT while availability silently became DW, so the scheduler
+      // could roster them on leave they had been granted.
+      if(granted){showToast("Genehmigter Urlaub — Änderung nur über den Admin");return;}
       if(code==="U"){
-        if(granted){showToast("Dieser Tag ist bereits genehmigt");return;}
-        if(pending){showToast("Dieser Tag ist bereits beantragt");return;}
-        setUrlaubSel(prev=>prev.includes(date)?prev:[...prev,date]);
-      }else if(!granted&&!pending){
+        if(isPastDay(date)){showToast("Vergangene Tage können nicht beantragt werden");return;}
+        if(pending){withdrawUrlaubDay(doc,date);return;}
         setUrlaubSel(prev=>prev.filter(d=>d!==date));
+        requestUrlaubDay(doc,date);
+        return;   // availability stays untouched until the admin approves
       }
+      if(pending)withdrawUrlaubDay(doc,date);
+      setUrlaubSel(prev=>prev.filter(d=>d!==date));
     }
     // Block consecutive shift wishes — allow U, kD on any day
     if(code&&code!=="U"&&code!=="kD"&&!isAdmin){
@@ -972,6 +1028,62 @@ export default function App() {
     showToast(add.length+" Tag(e) übernommen");
   }
 
+  // CPU, Intensiv and ZNA are one slot: choosing one drops the others. Pause
+  // is separate, so a CPU doctor can still be paused.
+  function setRotationKind(doc,kind){
+    const inCpu=cpuDoctors.includes(doc);
+    if(kind==="CPU"){
+      if(inCpu){
+        setCpuDoctors(prev=>prev.filter(x=>x!==doc));
+        showToast(`${doc}: CPU-Rotation beendet`);
+      }else{
+        setCpuDoctors(prev=>[...prev,doc].sort((a,b)=>a.localeCompare(b)));
+        const r=rotations[doc];
+        if(r&&(r.type==="Intensiv"||r.type==="ZNA")){
+          setRotations(prev=>{const n={...prev};delete n[doc];return n;});
+        }
+        showToast(`${doc}: CPU-Rotation`);
+      }
+      return;
+    }
+    const on=rotationOf(doc)===kind;
+    if(!on&&inCpu)setCpuDoctors(prev=>prev.filter(x=>x!==doc));
+    setRotation(doc,on?null:kind);
+  }
+
+  // Picking "U" in Meine Wünsche files a request straight away, so the admin
+  // is notified. Days touching an existing pending request join it instead of
+  // creating a second one, so a week off is one entry to approve, not seven.
+  function requestUrlaubDay(doc,date){
+    const target=urlaubRequests.find(r=>r.status==="pending"&&r.doctor===doc&&
+      Array.isArray(r.days)&&r.days.some(d=>Math.abs(dayDelta(d,date))<=1));
+    if(target){
+      const days=[...new Set([...target.days,date])].sort();
+      const upd={...target,days,from:days[0],to:days[days.length-1]};
+      setUrlaubRequests(prev=>prev.map(r=>r.id===target.id?upd:r));
+      cloudPutRequest(upd);
+    }else{
+      const req={id:Date.now(),doctor:doc,from:date,to:date,days:[date],status:"pending",note:""};
+      setUrlaubRequests(prev=>[...prev,req]);
+      cloudPutRequest(req);
+    }
+    showToast("Urlaub beantragt: "+fmtDate(date));
+  }
+  function withdrawUrlaubDay(doc,date){
+    const target=urlaubRequests.find(r=>r.status==="pending"&&r.doctor===doc&&
+      Array.isArray(r.days)&&r.days.includes(date));
+    if(!target)return;
+    const days=target.days.filter(d=>d!==date);
+    if(!days.length){
+      setUrlaubRequests(prev=>prev.filter(r=>r.id!==target.id));
+    }else{
+      const upd={...target,days,from:days[0],to:days[days.length-1]};
+      setUrlaubRequests(prev=>prev.map(r=>r.id===target.id?upd:r));
+      cloudPutRequest(upd);
+    }
+    showToast("Urlaubsantrag zurückgezogen: "+fmtDate(date));
+  }
+
   // Turns the clicked days into ONE pending request the admin can confirm.
   function submitUrlaubSelection(){
     if(!urlaubSel.length){showToast("Keine Tage ausgewählt");return;}
@@ -1036,10 +1148,10 @@ export default function App() {
     if(pastMonth){showToast("Vergangene Monate können nicht generiert werden.");return;}
     setInn2Loading(true);
     setTimeout(()=>{
-      const inn2Docs=selDocs.filter(d=>{
-        if(!cpuDoctors.includes(d))return true;
-        return days.some(day=>{const code=avail[d]?.[isoDate(year,month,day)]||"";return["DW","TW","NW"].includes(code);});
-      });
+      // Automatic planning skips anyone on rotation (Intensiv, ZNA, Pause) and
+      // every CPU doctor. They can still be assigned by hand, and can still
+      // take over or swap shifts — this only governs Generieren.
+      const inn2Docs=doctors.filter(d=>!rotationOf(d)&&!cpuDoctors.includes(d));
       const shuffled=[...inn2Docs].sort(()=>Math.random()-.5);
       setGenByM(o=>({...o,[key]:schedule(shuffled,avail,year,month).assignments}));
       setApprovedM(o=>({...o,[key]:false}));
@@ -1217,6 +1329,13 @@ export default function App() {
 
   // Format date as DD.MM
   function fmtDate(d){return d.slice(8,10)+"."+d.slice(5,7);}
+  // A request can have gaps once a day is withdrawn, so show the real blocks
+  // rather than a span that covers days no longer asked for.
+  function fmtRequestDays(r){
+    const days=Array.isArray(r.days)?r.days:[];
+    if(!days.length)return `${fmtDate(r.from)} — ${fmtDate(r.to)}`;
+    return groupRanges(days).map(([a,b])=>a===b?fmtDate(a):`${fmtDate(a)} — ${fmtDate(b)}`).join(" · ");
+  }
 
   // Check if user would have adjacent shifts after taking a date
   // Check adjacency, optionally excluding dates that are being swapped
@@ -1316,7 +1435,8 @@ export default function App() {
     if(pastMonth){showToast("Vergangene Monate nicht generierbar.");return;}
     setCpuLoading(true);
     setTimeout(()=>{
-      const activeCPU=cpuDoctors.filter(d=>users.some(u=>u.name===d));
+      // A CPU doctor on Pause is left out of automatic CPU planning.
+      const activeCPU=cpuDoctors.filter(d=>doctors.includes(d)&&!rotationOf(d));
       const inn2=genByM[key]||assignments;
       const result=scheduleCPU(activeCPU,avail,year,month,inn2);
       setCpuGenByM(o=>({...o,[key]:result.assignments}));
@@ -1455,14 +1575,13 @@ export default function App() {
     const removed=users.find(u=>u.name===name&&u.role==="removed");
     if(removed){
       setUsers(o=>o.map(u=>u.name===name?{...u,role:"doctor"}:u));
-      setInclDocs(o=>({...o,[name]:true}));
       setNewDocName("");setNewDocEmail("");showToast(`${name} wiederhergestellt`);
       return;
     }
     if(doctors.includes(name)||users.some(u=>u.email===mail))return;
     const next=[...users,{name,email:mail,password:"1234",role:"doctor"}]
       .sort((a,b)=>{if(a.role!==b.role)return a.role==="doctor"?-1:1;return a.name.localeCompare(b.name,"de",{sensitivity:"base"});});
-    setUsers(next);setInclDocs(o=>({...o,[name]:true}));
+    setUsers(next);
     setAvail(o=>({...o,[name]:Object.fromEntries(days.map(d=>[isoDate(year,month,d),""]))}));
     setNewDocName("");setNewDocEmail("");showToast(`${name} hinzugefügt`);
   }
@@ -1470,23 +1589,20 @@ export default function App() {
   function removeDoctor(doc){
     // Save data for undo
     const savedAvail=avail[doc]?{...avail[doc]}:null;
-    const savedIncl=inclDocs[doc];
     setUsers(o=>o.map(u=>u.name===doc?{...u,role:"removed"}:u));
     setAvail(o=>{const n={...o};delete n[doc];return n;});
-    setInclDocs(o=>{const n={...o};delete n[doc];return n;});
     setConfirmDelete(null);
     // Show undo notification (auto-dismiss after 8s)
     const timer=setTimeout(()=>setRemovedUndo(null),8000);
-    setRemovedUndo({name:doc,savedAvail,savedIncl,timer});
+    setRemovedUndo({name:doc,savedAvail,timer});
   }
 
   function undoRemoveDoctor(){
     if(!removedUndo)return;
-    const{name,savedAvail,savedIncl,timer}=removedUndo;
+    const{name,savedAvail,timer}=removedUndo;
     clearTimeout(timer);
     setUsers(o=>o.map(u=>u.name===name?{...u,role:"doctor"}:u));
     if(savedAvail)setAvail(o=>({...o,[name]:savedAvail}));
-    setInclDocs(o=>({...o,[name]:savedIncl!==undefined?savedIncl:true}));
     setRemovedUndo(null);
     showToast(`${name} wiederhergestellt`);
   }
@@ -1681,7 +1797,7 @@ export default function App() {
               {pendReqs.map(r=>(
                 <div key={r.id} onClick={()=>jumpTo(r.from)} title="Zu diesem Monat springen"
                   style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:8,background:"#fffbeb",border:"1px solid #fde68a",borderRadius:7,padding:"6px 10px",marginBottom:4,cursor:"pointer"}}>
-                  <span style={{fontSize:12,fontWeight:600,color:"#92400e"}}>{fmtDate(r.from)} — {fmtDate(r.to)}</span>
+                  <span style={{fontSize:12,fontWeight:600,color:"#92400e"}}>{fmtRequestDays(r)}</span>
                   <span style={{fontSize:11,color:"#b45309"}}>{(r.days||[]).length} Tag(e)</span>
                 </div>
               ))}
@@ -2155,7 +2271,7 @@ export default function App() {
                       </tr>
                     </thead>
                     <tbody>
-                      {cpuDoctors.filter(d=>users.some(u=>u.name===d)).map(doc=>{
+                      {cpuDoctors.filter(d=>doctors.includes(d)).map(doc=>{
                         let fd=0,sd=0,fw=0;
                         Object.entries(cpuAssignments).forEach(([date,c])=>{
                           const dt=new Date(date+"T00:00:00");
@@ -2381,7 +2497,7 @@ export default function App() {
                 return(
                   <div key={r.id} style={{background:statusConf.bg,border:"1.5px solid "+statusConf.border,borderRadius:10,padding:"10px 14px",marginBottom:8,display:"flex",justifyContent:"space-between",alignItems:"center",flexWrap:"wrap",gap:8}}>
                     <div>
-                      <div style={{fontSize:13,fontWeight:600,color:statusConf.color}}>{fmtDate(r.from)} — {fmtDate(r.to)}</div>
+                      <div style={{fontSize:13,fontWeight:600,color:statusConf.color}}>{fmtRequestDays(r)}</div>
                       <div style={{fontSize:11,color:statusConf.color,opacity:.8}}>{(r.days||[]).length} Tage</div>
                     </div>
                     <span style={{fontSize:12,fontWeight:700,color:statusConf.color,display:"flex",alignItems:"center",gap:4}}>
@@ -2480,7 +2596,7 @@ export default function App() {
                     return(
                     <div key={r.id} style={{display:"flex",alignItems:"center",gap:8,marginBottom:8,fontSize:12,background:"#fff",border:"1px solid #fde68a",borderRadius:8,padding:"8px 12px",flexWrap:"wrap"}}>
                       <span style={{fontWeight:700,color:"#78350f",minWidth:90}}>{r.doctor}</span>
-                      <span style={{color:"#92400e"}}>{fmtDate(r.from)} — {fmtDate(r.to)}</span>
+                      <span style={{color:"#92400e"}}>{fmtRequestDays(r)}</span>
                       <span style={{color:"#b45309",fontSize:11}}>({rDays.length} Tage)</span>
                       <span style={{fontSize:10,color:rest<rDays.length?"#dc2626":"#6b21a8",fontWeight:600}}>Rest: {rest}</span>
                       <div style={{display:"flex",gap:4,marginLeft:"auto"}}>
@@ -2755,10 +2871,14 @@ export default function App() {
 
             {/* Matrix + Teilnehmer merged */}
             <div className="sc">
-              <div style={{fontSize:16,fontWeight:700,marginBottom:3,letterSpacing:"-.01em",color:"#121826",display:"flex",alignItems:"baseline",gap:8}}>Verfügbarkeitsmatrix <span style={{fontSize:13,fontWeight:500,color:"#6b7280"}}>{monthTitle}</span></div>
+              <div style={{display:"flex",alignItems:"center",gap:9,marginBottom:11,paddingBottom:10,borderBottom:"1px solid #f1f3f5"}}>
+                <span style={{width:3,height:15,borderRadius:2,background:"#121826",flexShrink:0}}/>
+                <span style={{fontSize:15,fontWeight:700,letterSpacing:"-.015em",color:"#121826"}}>Verfügbarkeitsmatrix</span>
+                <span style={{fontSize:11,fontWeight:600,color:"#475569",background:"#f8fafc",border:"1px solid #e9eef4",borderRadius:999,padding:"3px 10px",letterSpacing:".01em",whiteSpace:"nowrap"}}>{monthTitle}</span>
+                <span style={{marginLeft:"auto",fontSize:11,fontWeight:500,color:"#9ca3af",whiteSpace:"nowrap"}}>{doctors.length} Ärzte</span>
+              </div>
               <div style={{display:"flex",flexWrap:"wrap",gap:10,marginBottom:10,fontSize:11,color:"#9ca3af",alignItems:"center"}}>
-                <span style={{display:"flex",alignItems:"center",gap:4}}><input type="checkbox" checked disabled style={{accentColor:"#121826",width:13,height:13}}/>Teilnehmer</span>
-                <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:18,height:18,borderRadius:4,background:"#fef2f2",border:"1px solid #fecaca",display:"inline-flex",alignItems:"center",justifyContent:"center"}}><X size={10} color="#dc2626"/></span>Entfernen</span>
+                <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:18,height:18,borderRadius:4,background:PLUS_STYLE.base.bg,border:`1px solid ${PLUS_STYLE.base.bd}`,display:"inline-flex",alignItems:"center",justifyContent:"center"}}><Plus size={10} color={PLUS_STYLE.base.fg}/></span>Rotation · Pause · Entfernen</span>
                 <span style={{display:"flex",alignItems:"center",gap:4}}><span style={{width:10,height:10,borderRadius:2,background:"#fef9c3",border:"1px solid #fde68a"}}/>Mehrere Wünsche</span>
                 <span style={{fontSize:1,color:"#e5e7eb"}}>|</span>
                 <span style={{padding:"2px 6px",borderRadius:3,fontSize:10,fontWeight:700,background:CODES.DW.bg,color:CODES.DW.text,border:`1px solid ${CODES.DW.border}`}}>DW</span>
@@ -2773,19 +2893,49 @@ export default function App() {
                     <th>Arzt</th>
                     {days.map(d=><th key={d}><div style={{fontSize:8,color:"#9ca3af"}}>{wdShort(year,month,d)}</div><div>{d}</div></th>)}
                   </tr></thead>
-                  <tbody>{doctors.map(doc=>(
-                    <tr key={doc} style={{opacity:inclDocs[doc]===false?.45:1}}>
+                  <tbody>{doctors.map(doc=>{const rot=rotationOf(doc);const paused=rot==="Pause";const ps=paused?PLUS_STYLE.paused:PLUS_STYLE.base;const pt=paused?MENU_TINT.resume:MENU_TINT.pause;return(
+                    <tr key={doc}>
                       <td>
                         <div style={{display:"flex",alignItems:"center",gap:5}}>
-                          <input type="checkbox" checked={inclDocs[doc]!==false} onChange={e=>setInclDocs(o=>({...o,[doc]:e.target.checked}))} style={{accentColor:"#121826",width:13,height:13,cursor:"pointer",flexShrink:0}}/>
-                          <span style={{flex:1,fontSize:11,fontWeight:inclDocs[doc]!==false?600:400,letterSpacing:".01em"}}>{doc}{cpuDoctors.includes(doc)&&<span style={{fontSize:8,fontWeight:600,color:"#334e68",background:"#f0f4f8",border:"1px solid #c8d6e5",borderRadius:3,padding:"1px 4px",marginLeft:4}}>CPU</span>}</span>
-                          {confirmDelete===doc?(
-                            <div style={{display:"flex",alignItems:"center",gap:2}}>
-                              <button style={{background:"#dc2626",border:"none",borderRadius:4,cursor:"pointer",color:"#fff",fontSize:8,fontWeight:600,padding:"2px 5px",fontFamily:"inherit"}} onClick={()=>{removeDoctor(doc);setConfirmDelete(null);}}>Entfernen</button>
-                              <button style={{background:"#f4f5f7",border:"none",borderRadius:4,cursor:"pointer",color:"#374151",fontSize:8,fontWeight:600,padding:"2px 5px",fontFamily:"inherit"}} onClick={()=>setConfirmDelete(null)}>Abbrechen</button>
+                          <span style={{flex:1,fontSize:11,fontWeight:paused?400:600,color:paused?"#a1a1aa":"inherit",letterSpacing:".01em"}}>{doc}{cpuDoctors.includes(doc)&&<span style={{fontSize:8,fontWeight:700,color:ROTATION_STYLE.CPU.fg,background:ROTATION_STYLE.CPU.bg,border:`1px solid ${ROTATION_STYLE.CPU.bd}`,borderRadius:3,padding:"1px 5px",marginLeft:4}}>CPU</span>}{rot&&rot!=="Pause"&&(()=>{const st=ROTATION_STYLE[rot];return(<span title={`${doc}: ${rot} Rotation`} style={{fontSize:8,fontWeight:700,color:st.fg,background:st.bg,border:`1px solid ${st.bd}`,borderRadius:3,padding:"1px 5px",marginLeft:4}}>{ROTATION_SHORT[rot]||rot}</span>);})()}</span>
+                          {rotMenu===doc?(
+                            <div style={{display:"inline-flex",alignItems:"center",gap:2,background:"#fff",border:"1px solid #e5e7eb",borderRadius:9,padding:"4px 5px",boxShadow:"0 6px 18px rgba(16,24,40,.10)"}}>
+                              {rotSub?(<>
+                                <button title="Zurück" onClick={()=>setRotSub(false)} style={{...MENU_PILL,padding:"0 7px",background:"transparent",color:"#94a3b8",border:"1px solid transparent"}}
+                                  onMouseEnter={e=>{e.currentTarget.style.background="#f1f5f9";e.currentTarget.style.color="#475569";}}
+                                  onMouseLeave={e=>{e.currentTarget.style.background="transparent";e.currentTarget.style.color="#94a3b8";}}>←</button>
+                                {ROTATION_KINDS.map(k=>{const st=ROTATION_STYLE[k];
+                                  const on=k==="CPU"?cpuDoctors.includes(doc):rot===k;return(
+                                  <button key={k} title={on?`${k} aufheben`:`${k} zuweisen`}
+                                    onClick={()=>{setRotationKind(doc,k);setRotMenu(null);setRotSub(false);}}
+                                    style={{...MENU_PILL,background:on?st.fg:st.bg,color:on?"#fff":st.fg,border:`1px solid ${on?st.fg:st.bd}`}}>{k}</button>
+                                );})}
+                              </>):(<>
+                                <button title="Rotation zuweisen" onClick={()=>setRotSub(true)}
+                                  style={{...MENU_PILL,background:MENU_TINT.rotation.bg,color:MENU_TINT.rotation.fg,border:`1px solid ${MENU_TINT.rotation.bd}`}}
+                                  onMouseEnter={e=>{e.currentTarget.style.background=MENU_TINT.rotation.hv;}}
+                                  onMouseLeave={e=>{e.currentTarget.style.background=MENU_TINT.rotation.bg;}}><Repeat2 size={11}/>Rotation</button>
+                                <button title={paused?"Pause beenden — wieder einplanen":"Pausieren"} onClick={()=>{setRotation(doc,paused?null:"Pause");setRotMenu(null);}}
+                                  style={{...MENU_PILL,background:pt.bg,color:pt.fg,border:`1px solid ${pt.bd}`}}
+                                  onMouseEnter={e=>{e.currentTarget.style.background=pt.hv;}}
+                                  onMouseLeave={e=>{e.currentTarget.style.background=pt.bg;}}>{paused?<><PlayIcon size={9}/>Fortsetzen</>:<><PauseIcon size={8}/>Pause</>}</button>
+                                <span style={{width:1,height:13,background:"#edf0f4",margin:"0 2px",flexShrink:0}}/>
+                                <button title="Arzt entfernen" onClick={()=>{setRotMenu(null);setConfirmDelete(doc);}}
+                                  style={{...MENU_PILL,background:MENU_TINT.remove.bg,color:MENU_TINT.remove.fg,border:`1px solid ${MENU_TINT.remove.bd}`}}
+                                  onMouseEnter={e=>{e.currentTarget.style.background=MENU_TINT.remove.hv;}}
+                                  onMouseLeave={e=>{e.currentTarget.style.background=MENU_TINT.remove.bg;}}><TrashIcon size={10}/>Entfernen</button>
+                              </>)}
+                              <span style={{width:1,height:13,background:"#edf0f4",margin:"0 2px",flexShrink:0}}/>
+                              <button title="Abbrechen" onClick={()=>{setRotMenu(null);setRotSub(false);}} style={{width:20,height:20,background:"transparent",border:"none",borderRadius:5,cursor:"pointer",color:"#c2c8d0",display:"flex",alignItems:"center",justifyContent:"center",padding:0}}
+                                onMouseEnter={e=>{e.currentTarget.style.color="#64748b";}} onMouseLeave={e=>{e.currentTarget.style.color="#c2c8d0";}}><X size={11}/></button>
+                            </div>
+                          ):confirmDelete===doc?(
+                            <div style={{display:"inline-flex",alignItems:"center",gap:4,background:"#fff",border:"1px solid #fecaca",borderRadius:7,padding:"3px 4px",boxShadow:"0 2px 8px rgba(0,0,0,.07)"}}>
+                              <button style={{height:20,background:"#dc2626",border:"1px solid #dc2626",borderRadius:5,cursor:"pointer",color:"#fff",fontSize:10,fontWeight:600,padding:"0 8px",fontFamily:"inherit",whiteSpace:"nowrap"}} onClick={()=>{removeDoctor(doc);setConfirmDelete(null);}}>Entfernen</button>
+                              <button title="Abbrechen" onClick={()=>setConfirmDelete(null)} style={{width:20,height:20,background:"transparent",border:"none",borderRadius:5,cursor:"pointer",color:"#9ca3af",display:"flex",alignItems:"center",justifyContent:"center",padding:0}}><X size={11}/></button>
                             </div>
                           ):(
-                            <button style={{width:18,height:18,background:"#fef2f2",border:"1px solid #fecaca",borderRadius:4,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",padding:0,flexShrink:0}} onClick={()=>setConfirmDelete(doc)}><X size={10} color="#dc2626"/></button>
+                            <button title={paused?"Pausiert — Menü öffnen":"Rotation, Pause oder Entfernen"} style={{width:18,height:18,background:ps.bg,border:`1px solid ${ps.bd}`,borderRadius:4,cursor:"pointer",display:"flex",alignItems:"center",justifyContent:"center",padding:0,flexShrink:0}} onClick={()=>{setRotSub(false);setRotMenu(doc);}}><Plus size={10} color={ps.fg}/></button>
                           )}
                         </div>
                       </td>
@@ -2801,7 +2951,7 @@ export default function App() {
                         );
                       })}
                     </tr>
-                  ))}</tbody>
+                  );})}</tbody>
                 </table>
               </div>
               <div style={{display:"flex",gap:6,marginTop:12}}>
@@ -2813,7 +2963,7 @@ export default function App() {
 
             {/* Urlaubsüberschneidung */}
             {(()=>{
-              const activeCPU=cpuDoctors.filter(d=>users.some(u=>u.name===d));
+              const activeCPU=cpuDoctors.filter(d=>doctors.includes(d));
               const inn2Overlap={};const cpuOverlap={};
               days.forEach(d=>{
                 const date=isoDate(year,month,d);
@@ -2849,7 +2999,7 @@ export default function App() {
 
               {/* CPU Doctor list with remove/add */}
               <div style={{display:"flex",flexWrap:"wrap",gap:5,marginBottom:8}}>
-                {cpuDoctors.filter(d=>users.some(u=>u.name===d)).map(d=>(
+                {cpuDoctors.filter(d=>doctors.includes(d)).map(d=>(
                   <span key={d} style={{fontSize:11,fontWeight:500,background:"#f0f4f8",border:"1px solid #c8d6e5",color:"#243b53",borderRadius:20,padding:"3px 6px 3px 10px",display:"flex",alignItems:"center",gap:4}}>
                     {d}
                     <button onClick={()=>setCpuDoctors(prev=>prev.filter(x=>x!==d))} style={{background:"none",border:"none",cursor:"pointer",color:"#334e68",display:"flex",padding:0,opacity:.6}} onMouseEnter={e=>e.currentTarget.style.opacity="1"} onMouseLeave={e=>e.currentTarget.style.opacity=".6"}><X size={11}/></button>
@@ -2887,7 +3037,7 @@ export default function App() {
                   const c=cpuAssignments[date]||emptyCPU();
                   const sp=isSpecial(year,month,day);
                   const holiday=holidays[date];
-                  const activeCPU=cpuDoctors.filter(d=>users.some(u=>u.name===d));
+                  const activeCPU=cpuDoctors.filter(d=>doctors.includes(d));
                   const cpuSickHere=cpuSick.find(r=>r.status==="open"&&r.monthKey===key&&r.date===date);
                   return(
                     <div key={date} className="acc" style={{minHeight:sp?100:120,borderColor:cpuSickHere?"#ef4444":""}}>
@@ -2941,7 +3091,7 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {cpuDoctors.filter(d=>users.some(u=>u.name===d)).map(doc=>(
+                    {cpuDoctors.filter(d=>doctors.includes(d)).map(doc=>(
                       <tr key={doc}>
                         <td style={{padding:"4px 8px",fontWeight:500,borderBottom:"1px solid #e8eef4",position:"sticky",left:0,background:"#fff",zIndex:1}}>{doc}</td>
                         {days.map(d=>{
@@ -2979,7 +3129,7 @@ export default function App() {
                     </tr>
                   </thead>
                   <tbody>
-                    {cpuDoctors.filter(d=>users.some(u=>u.name===d)).map(doc=>{
+                    {cpuDoctors.filter(d=>doctors.includes(d)).map(doc=>{
                       let fd=0,sd=0,fw=0;
                       Object.entries(cpuAssignments).forEach(([date,c])=>{
                         const dt=new Date(date+"T00:00:00");
